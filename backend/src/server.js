@@ -5,10 +5,10 @@ import { env } from './config/env.js';
 async function start() {
   try {
     await connectDatabase();
-    console.log('Connected to MongoDB');
+    console.log(env.databaseRemote ? 'Connected to Turso' : 'Connected to the local Turso database');
   } catch (error) {
-    console.error('Could not connect to MongoDB:', error.message);
-    console.error(`Check that MONGODB_URI is reachable (${env.mongoUri}).`);
+    console.error('Could not connect to Turso:', error.message);
+    console.error('Set TURSO_DATABASE_URL (or TURSO_DATABASE) and TURSO_AUTH_TOKEN.');
     process.exit(1);
   }
 

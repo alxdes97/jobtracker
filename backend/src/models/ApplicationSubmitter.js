@@ -1,4 +1,4 @@
-import mongoose from 'mongoose';
+import mongoose from '../db/mongoose.js';
 
 const applicationSubmitterSchema = new mongoose.Schema(
   {

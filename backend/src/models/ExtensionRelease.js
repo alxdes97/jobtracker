@@ -1,4 +1,4 @@
-import mongoose from 'mongoose';
+import mongoose from '../db/mongoose.js';
 
 const extensionReleaseSchema = new mongoose.Schema(
   {

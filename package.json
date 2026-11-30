@@ -2,7 +2,7 @@
   "name": "job-tracker",
   "private": true,
   "version": "1.0.0",
-  "description": "Job application tracker with a Node.js/Express API, Next.js frontend and MongoDB",
+  "description": "Job application tracker with a Node.js/Express API, Next.js frontend and Turso",
   "workspaces": [
     "backend",
     "frontend"

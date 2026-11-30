@@ -1,4 +1,4 @@
-import mongoose from 'mongoose';
+import mongoose from '../db/mongoose.js';
 import { CONTACT_GOALS, CONTACT_RELATIONSHIPS, CONTACT_STATUSES } from '../constants.js';
 
 const contactSchema = new mongoose.Schema(

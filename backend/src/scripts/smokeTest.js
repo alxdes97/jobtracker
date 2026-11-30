@@ -1,9 +1,8 @@
 /**
- * End-to-end smoke test for the API. Boots an in-memory MongoDB so it can run
- * without a local database: `npm run test:smoke -w backend`.
+ * End-to-end smoke test for the API. Boots an in-memory Turso database so it can run
+ * without a hosted database: `npm run test:smoke -w backend`.
  */
 import assert from 'node:assert/strict';
-import { MongoMemoryServer } from 'mongodb-memory-server';
 import { createApp } from '../app.js';
 import { connectDatabase, disconnectDatabase } from '../config/db.js';
 
@@ -1073,8 +1072,7 @@ check('saves each extension version and flags a different copy', async () => {
 });
 
 async function run() {
-  const mongo = await MongoMemoryServer.create();
-  await connectDatabase(mongo.getUri('job-tracker-test'));
+  await connectDatabase(':memory:');
 
   const server = createApp().listen(0);
   await new Promise((resolve) => server.once('listening', resolve));
@@ -1094,7 +1092,6 @@ async function run() {
 
   server.close();
   await disconnectDatabase();
-  await mongo.stop();
 
   console.log(`\n${checks.length - failures}/${checks.length} checks passed`);
   process.exit(failures === 0 ? 0 : 1);

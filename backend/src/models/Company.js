@@ -1,4 +1,4 @@
-import mongoose from 'mongoose';
+import mongoose from '../db/mongoose.js';
 import { COMPANY_SIZES, COMPANY_TYPES } from '../constants.js';
 
 const companySchema = new mongoose.Schema(

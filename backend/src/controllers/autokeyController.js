@@ -1,4 +1,4 @@
-import mongoose from 'mongoose';
+import mongoose from '../db/mongoose.js';
 import { Job } from '../models/Job.js';
 import { AutoKeyNotice } from '../models/AutoKeyNotice.js';
 import { AutoKeyConfig } from '../models/AutoKeyConfig.js';

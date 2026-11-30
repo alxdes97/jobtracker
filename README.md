@@ -49,7 +49,9 @@ cp frontend/.env.example frontend/.env.local
 | Variable | Default | Notes |
 | --- | --- | --- |
 | `PORT` | `5000` | API port |
-| `MONGODB_URI` | `mongodb://localhost:27017/jobtracker` | Local MongoDB or an Atlas connection string |
+| `TURSO_DATABASE_URL` | local file | Turso database URL (`libsql://...`). `TURSO_DATABASE` is the same setting |
+| `TURSO_AUTH_TOKEN` | — | Token for that Turso database |
+| `MONGODB_URI` | — | Old database, used only while copying data into Turso |
 | `JWT_SECRET` | — | Required in production; use a long random string |
 | `JWT_EXPIRES_IN` | `7d` | Session lifetime |
 | `CORS_ORIGIN` | `http://localhost:3000` | Comma-separated list of allowed origins |
@@ -58,17 +60,7 @@ cp frontend/.env.example frontend/.env.local
 | `R2_SECRET_ACCESS_KEY` | — | R2 API token secret |
 | `R2_BUCKET` | `jobtracker` | Private bucket for resumes and job attachments |
 
-### 3. Start MongoDB
-
-Any MongoDB 6+ instance works. With Docker:
-
-```bash
-docker compose up -d
-```
-
-Or point `MONGODB_URI` at MongoDB Atlas.
-
-### 4. Run the app
+### 3. Run the app
 
 ```bash
 npm run dev
@@ -76,13 +68,21 @@ npm run dev
 
 The API starts on <http://localhost:5000/api> and the web app on <http://localhost:3000>.
 
-### No MongoDB installed?
+Without `TURSO_DATABASE_URL`, the API stores data in `backend/data/jobtracker.db`. Set the Turso URL and `TURSO_AUTH_TOKEN` when you want that database in Turso.
+
+To copy an existing MongoDB database once, set `MONGODB_URI` and run:
+
+```bash
+npm run db:migrate -w backend
+```
+
+### Throwaway database
 
 ```bash
 npm run dev:memory
 ```
 
-This boots a throwaway in-memory MongoDB, seeds the demo account and starts both servers. Data is discarded when you stop it.
+This boots an in-memory Turso database, seeds the demo account and starts both servers. Data is discarded when you stop it.
 
 ### Demo data
 
@@ -98,7 +98,7 @@ Creates the admin account `alexdesmet97@gmail.com` / `alex`. It does not add job
 npm run test:smoke -w backend
 ```
 
-Runs the API end to end against an in-memory MongoDB: auth, per-user data isolation, job creation, keyword extraction, stage moves, checklists, resumes, contact linking, stats, CSV export and validation.
+Runs the API end to end against an in-memory Turso database: auth, per-user data isolation, job creation, keyword extraction, stage moves, checklists, resumes, contact linking, stats, CSV export and validation.
 
 ## Project layout
 

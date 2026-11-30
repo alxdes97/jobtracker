@@ -1,4 +1,4 @@
-import mongoose from 'mongoose';
+import mongoose from '../db/mongoose.js';
 import { ApiError } from '../utils/apiError.js';
 import { env } from '../config/env.js';
 

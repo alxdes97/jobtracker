@@ -16,6 +16,7 @@ yarn-error.log*
 *.log
 
 uploads/
+backend/data/
 
 application-track/
 
