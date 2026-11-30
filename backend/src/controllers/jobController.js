@@ -140,13 +140,27 @@ async function advanceToInterviewing(job) {
     job.checklist.push(...guidanceFor('Interviewing'));
   }
   await job.save();
-  const column = await Job.find({ user: job.user, status: previousStatus }).sort({ order: 1 });
-  await Promise.all(
-    column.map((item, index) =>
-      item.order === index ? null : Job.updateOne({ _id: item._id }, { order: index }),
-    ),
-  );
+  await renumberColumn(job.user, previousStatus);
   return true;
+}
+
+/**
+ * Renumbers a column 0..n-1 in its current order. `pinned` puts one job at a
+ * slot first. Only the `order` field is written, all in one round trip.
+ */
+async function renumberColumn(userId, status, pinned = null) {
+  const filter = { user: userId, status };
+  if (pinned) filter._id = { $ne: pinned.job._id };
+  const column = await Job.find(filter).select('order').sort({ order: 1 }).lean();
+  if (pinned) {
+    const slot = column.filter((item) => item.order != null && item.order < pinned.order).length;
+    column.splice(slot, 0, { _id: pinned.job._id, order: pinned.job.order });
+  }
+  await Job.bulkWrite(
+    column
+      .map((item, index) => (item.order === index ? null : { updateOne: { filter: { _id: item._id }, update: { order: index } } }))
+      .filter(Boolean),
+  );
 }
 
 const STANDARD_HIRING_STEPS = [
@@ -509,14 +523,7 @@ export const moveJob = asyncHandler(async (req, res) => {
   const previousStatus = job.status;
   const targetOrder = Number.isFinite(Number(order)) ? Number(order) : 0;
 
-  // Open a slot at the target position, then close the gap left behind.
-  await Job.updateMany(
-    { user: req.user._id, status, _id: { $ne: job._id }, order: { $gte: targetOrder } },
-    { $inc: { order: 1 } },
-  );
-
   job.status = status;
-  job.order = targetOrder;
   if (previousStatus !== status) {
     job.statusHistory.push({ status, changedAt: new Date() });
     if (status === 'Applied' && !job.dateApplied) job.dateApplied = new Date();
@@ -524,18 +531,13 @@ export const moveJob = asyncHandler(async (req, res) => {
     const hasStageItems = job.checklist.some((item) => item.stage === status);
     if (!hasStageItems) job.checklist.push(...guidanceFor(status));
   }
-  await job.save();
 
-  // Both columns changed shape, so renumber them 0..n-1 to keep `order` dense.
-  const touched = previousStatus === status ? [status] : [previousStatus, status];
-  for (const columnStatus of touched) {
-    const column = await Job.find({ user: req.user._id, status: columnStatus }).sort({ order: 1 });
-    await Promise.all(
-      column.map((item, index) =>
-        item.order === index ? null : Job.updateOne({ _id: item._id }, { order: index }),
-      ),
-    );
-  }
+  // Save the job at the requested slot, then renumber both columns 0..n-1 to
+  // keep `order` dense. Each column's order changes go out in one round trip.
+  job.order = targetOrder;
+  await job.save();
+  await renumberColumn(req.user._id, status, { job, order: targetOrder });
+  if (previousStatus !== status) await renumberColumn(req.user._id, previousStatus);
 
   const moved = await Job.findById(job._id).populate(
     'contacts',

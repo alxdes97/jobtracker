@@ -309,6 +309,25 @@ function titleCase(term) {
 export function extractKeywords(description = '', limitPerSection = 12) {
   const text = String(description || '');
   if (!text.trim()) return { sections: [], total: 0 };
+  const cacheKey = `${limitPerSection}\u0000${text}`;
+  const cached = keywordCache.get(cacheKey);
+  if (cached) {
+    // Refresh its place so the most used descriptions stay cached.
+    keywordCache.delete(cacheKey);
+    keywordCache.set(cacheKey, cached);
+    return structuredClone(cached);
+  }
+  const result = computeKeywords(text, limitPerSection);
+  keywordCache.set(cacheKey, result);
+  if (keywordCache.size > KEYWORD_CACHE_SIZE) keywordCache.delete(keywordCache.keys().next().value);
+  return structuredClone(result);
+}
+
+/** Keyword results by description. Every job response runs this, usually on an unchanged description. */
+const KEYWORD_CACHE_SIZE = 300;
+const keywordCache = new Map();
+
+function computeKeywords(text, limitPerSection) {
 
   const rawSections = splitSections(text);
   const wanted = ['requirements', 'responsibilities', 'preferred'];

@@ -358,29 +358,47 @@ function compareSort(left, right, spec) {
   return 0;
 }
 
-function projectPlain(data, spec) {
-  if (!spec || !data) return data;
-  const parts = String(spec).split(/\s+/).filter(Boolean);
-  const includes = parts.filter((part) => !part.startsWith('+') && !part.startsWith('-'));
-  if (!includes.length) return data;
+/** Parsed select strings: { fields: [...], nested: [[root, plan], ...] } or null for "everything". */
+const projectionPlans = new Map();
+
+function projectionPlan(spec) {
+  const key = String(spec);
+  if (projectionPlans.has(key)) return projectionPlans.get(key);
+  const includes = key.split(/\s+/).filter((part) => part && !part.startsWith('+') && !part.startsWith('-'));
+  let plan = null;
+  if (includes.length) {
+    const fields = [];
+    const nested = new Map();
+    for (const pathName of includes) {
+      const [root, ...rest] = pathName.split('.');
+      if (!rest.length) fields.push(root);
+      else {
+        if (!nested.has(root)) nested.set(root, []);
+        nested.get(root).push(rest.join('.'));
+      }
+    }
+    plan = { fields, nested: [...nested].map(([root, rests]) => [root, projectionPlan(rests.join(' '))]) };
+  }
+  projectionPlans.set(key, plan);
+  return plan;
+}
+
+function applyPlan(data, plan) {
+  if (!plan || !data) return data;
   const result = {};
   if (data._id != null) result._id = data._id;
-  const nested = new Map();
-  for (const pathName of includes) {
-    const [root, ...rest] = pathName.split('.');
-    if (!rest.length) result[root] = data[root];
-    else {
-      if (!nested.has(root)) nested.set(root, []);
-      nested.get(root).push(rest.join('.'));
-    }
-  }
-  for (const [root, rests] of nested) {
+  for (const field of plan.fields) result[field] = data[field];
+  for (const [root, child] of plan.nested) {
     const value = data[root];
-    const childSpec = rests.join(' ');
-    if (Array.isArray(value)) result[root] = value.map((item) => projectPlain(item, childSpec));
-    else if (value && typeof value === 'object') result[root] = projectPlain(value, childSpec);
+    if (Array.isArray(value)) result[root] = value.map((item) => applyPlan(item, child));
+    else if (value && typeof value === 'object') result[root] = applyPlan(value, child);
   }
   return result;
+}
+
+function projectPlain(data, spec) {
+  if (!spec || !data) return data;
+  return applyPlan(data, projectionPlan(spec));
 }
 
 function hiddenNames(schema) {
@@ -400,52 +418,71 @@ function selectionIncludes(select) {
 }
 
 let client = null;
+/** collection -> Map(id -> stored JSON row). Map order keeps insertion order like the old array. */
 const cache = new Map();
-let writeChain = Promise.resolve();
+const loading = new Map();
+const writeChains = new Map();
 
-function locked(work) {
-  const run = writeChain.then(work, work);
-  writeChain = run.then(() => undefined, () => undefined);
+/** Writes to one collection run one at a time; different collections do not wait on each other. */
+function locked(collection, work) {
+  const previous = writeChains.get(collection) || Promise.resolve();
+  const run = previous.then(work, work);
+  writeChains.set(collection, run.then(() => undefined, () => undefined));
   return run;
 }
 
 async function readCollection(collection) {
   if (!client) throw new Error('Database is not connected');
-  if (!cache.has(collection)) {
-    const result = await client.execute({
-      sql: 'SELECT doc FROM documents WHERE collection = ?',
-      args: [collection],
-    });
-    cache.set(collection, result.rows.map((row) => JSON.parse(row.doc)));
+  const cached = cache.get(collection);
+  if (cached) return cached;
+  if (!loading.has(collection)) {
+    const pending = client
+      .execute({ sql: 'SELECT id, doc FROM documents WHERE collection = ?', args: [collection] })
+      .then((result) => {
+        const rows = new Map();
+        for (const row of result.rows) {
+          const doc = JSON.parse(row.doc);
+          rows.set(String(doc._id ?? row.id), doc);
+        }
+        cache.set(collection, rows);
+        return rows;
+      })
+      .finally(() => loading.delete(collection));
+    loading.set(collection, pending);
   }
-  return cache.get(collection);
+  return loading.get(collection);
 }
 
-function remember(collection, id, data) {
-  const rows = cache.get(collection);
-  if (!rows) return;
-  const stored = JSON.parse(JSON.stringify(data, (_key, value) => (value instanceof Date ? value.toISOString() : value)));
-  const index = rows.findIndex((row) => String(row._id) === String(id));
-  if (index >= 0) rows[index] = stored;
-  else rows.push(stored);
+function serialize(data) {
+  return JSON.stringify(data, (_key, value) => (value instanceof Date ? value.toISOString() : value));
 }
 
-function forget(collection, id) {
-  const rows = cache.get(collection);
-  if (!rows) return;
-  const index = rows.findIndex((row) => String(row._id) === String(id));
-  if (index >= 0) rows.splice(index, 1);
+function upsertStatement(collection, id, doc) {
+  return {
+    sql: `INSERT INTO documents (collection, id, doc) VALUES (?, ?, ?)
+      ON CONFLICT(collection, id) DO UPDATE SET doc = excluded.doc`,
+    args: [collection, id, doc],
+  };
 }
 
 async function persist(collection, data) {
   const id = String(data._id);
-  const doc = JSON.stringify(data, (_key, value) => (value instanceof Date ? value.toISOString() : value));
-  await client.execute({
-    sql: `INSERT INTO documents (collection, id, doc) VALUES (?, ?, ?)
-      ON CONFLICT(collection, id) DO UPDATE SET doc = excluded.doc`,
-    args: [collection, id, doc],
-  });
-  remember(collection, id, data);
+  const doc = serialize(data);
+  await client.execute(upsertStatement(collection, id, doc));
+  cache.get(collection)?.set(id, JSON.parse(doc));
+}
+
+/** Writes many documents of one collection in a single round trip. */
+async function persistMany(collection, items) {
+  if (!items.length) return;
+  if (items.length === 1) {
+    await persist(collection, items[0]);
+    return;
+  }
+  const prepared = items.map((data) => ({ id: String(data._id), doc: serialize(data) }));
+  await client.batch(prepared.map(({ id, doc }) => upsertStatement(collection, id, doc)), 'write');
+  const rows = cache.get(collection);
+  if (rows) for (const { id, doc } of prepared) rows.set(id, JSON.parse(doc));
 }
 
 async function removeStored(collection, id) {
@@ -453,7 +490,63 @@ async function removeStored(collection, id) {
     sql: 'DELETE FROM documents WHERE collection = ? AND id = ?',
     args: [collection, String(id)],
   });
-  forget(collection, id);
+  cache.get(collection)?.delete(String(id));
+}
+
+async function removeMany(collection, ids) {
+  if (!ids.length) return;
+  if (ids.length === 1) {
+    await removeStored(collection, ids[0]);
+    return;
+  }
+  const keys = ids.map(String);
+  await client.batch(
+    keys.map((id) => ({ sql: 'DELETE FROM documents WHERE collection = ? AND id = ?', args: [collection, id] })),
+    'write',
+  );
+  const rows = cache.get(collection);
+  if (rows) for (const id of keys) rows.delete(id);
+}
+
+function scalarId(value) {
+  if (value == null) return null;
+  if (typeof value === 'string' || typeof value === 'number') return String(value);
+  return null;
+}
+
+/**
+ * Stored rows that match a filter, without copying anything. Filters compare
+ * stored JSON (dates as ISO strings), which `compare` already handles.
+ */
+async function matchingRaw(model, filter, firstOnly = false) {
+  const rows = await readCollection(model.collection);
+  const idFilter = filter?._id;
+  let candidates = null;
+  const single = scalarId(idFilter);
+  if (single != null) {
+    const row = rows.get(single);
+    candidates = row ? [row] : [];
+  } else if (idFilter && typeof idFilter === 'object' && Array.isArray(idFilter.$in) && Object.keys(idFilter).length === 1) {
+    const ids = idFilter.$in.map(scalarId);
+    if (ids.every((id) => id != null)) {
+      candidates = [];
+      for (const id of new Set(ids)) {
+        const row = rows.get(id);
+        if (row) candidates.push(row);
+      }
+    }
+  }
+  const found = [];
+  for (const row of candidates || rows.values()) {
+    if (!matches(row, filter)) continue;
+    found.push(row);
+    if (firstOnly) break;
+  }
+  return found;
+}
+
+function revived(model, row) {
+  return reviveDates(model.schema, structuredClone(row));
 }
 
 const registry = new Map();
@@ -608,9 +701,15 @@ async function assertUnique(model, data) {
     if (index.unique) specs.push(Object.keys(index.fields));
   }
   if (!specs.length) return;
-  const rows = (await readCollection(model.collection)).map((row) => reviveDates(model.schema, structuredClone(row)));
+  const rows = await readCollection(model.collection);
   for (const keys of specs) {
-    const clash = rows.find((row) => String(row._id) !== String(data._id) && keys.every((key) => same(row[key], data[key])));
+    let clash = false;
+    for (const row of rows.values()) {
+      if (String(row._id) !== String(data._id) && keys.every((key) => same(row[key], data[key]))) {
+        clash = true;
+        break;
+      }
+    }
     if (!clash) continue;
     const error = new Error('E11000 duplicate key');
     error.code = 11000;
@@ -619,26 +718,31 @@ async function assertUnique(model, data) {
   }
 }
 
+/** Validates a tracked document and fills what the stored copy has, ready to write. */
+async function prepareSave(state) {
+  normalize(state.schema, state.data);
+  await runHooks(state.proxy, state.schema);
+  normalize(state.schema, state.data);
+  const errors = {};
+  validate(state.schema, state.data, errors);
+  if (Object.keys(errors).length) throw new ValidationError(errors);
+  if (!state.isNew) {
+    const stored = (await readCollection(state.model.collection)).get(String(state.data._id));
+    if (stored) {
+      for (const key of hiddenNames(state.schema)) {
+        if (state.data[key] === undefined && stored[key] !== undefined) state.data[key] = stored[key];
+      }
+      if (!state.data.createdAt && stored.createdAt) state.data.createdAt = new Date(stored.createdAt);
+    }
+  }
+  await assertUnique(state.model, state.data);
+  if (state.schema.options?.timestamps) state.data.updatedAt = new Date();
+}
+
 async function saveDocument(state) {
   if (!state.model) return state.proxy;
-  return locked(async () => {
-    normalize(state.schema, state.data);
-    await runHooks(state.proxy, state.schema);
-    normalize(state.schema, state.data);
-    const errors = {};
-    validate(state.schema, state.data, errors);
-    if (Object.keys(errors).length) throw new ValidationError(errors);
-    if (!state.isNew) {
-      const stored = (await readCollection(state.model.collection)).find((row) => String(row._id) === String(state.data._id));
-      if (stored) {
-        for (const key of hiddenNames(state.schema)) {
-          if (state.data[key] === undefined && stored[key] !== undefined) state.data[key] = stored[key];
-        }
-        if (!state.data.createdAt && stored.createdAt) state.data.createdAt = new Date(stored.createdAt);
-      }
-    }
-    await assertUnique(state.model, state.data);
-    if (state.schema.options?.timestamps) state.data.updatedAt = new Date();
+  return locked(state.model.collection, async () => {
+    await prepareSave(state);
     await persist(state.model.collection, state.data);
     state.isNew = false;
     state.modified = false;
@@ -688,10 +792,6 @@ function applyUpdate(data, update, isNew) {
   }
 }
 
-async function rowsFor(model) {
-  const stored = await readCollection(model.collection);
-  return stored.map((row) => reviveDates(model.schema, structuredClone(row)));
-}
 
 function refFor(schema, key) {
   const field = schema.fields.get(key);
@@ -708,16 +808,16 @@ async function attachPopulate(state, populates) {
     const Related = ref ? registry.get(ref) : null;
     const value = state.data[spec.path];
     if (!Related) continue;
+    const related = await readCollection(Related.collection);
+    const lookup = (id) => {
+      const key = scalarId(idValue(id));
+      const found = key == null ? null : related.get(key);
+      return found ? projectPlain(plainFrom(Related.schema, revived(Related, found)), spec.select) : null;
+    };
     if (Array.isArray(value)) {
-      const docs = [];
-      for (const id of value) {
-        const found = (await rowsFor(Related)).find((row) => same(row._id, id));
-        docs.push(found ? projectPlain(plainFrom(Related.schema, found), spec.select) : null);
-      }
-      state.populated[spec.path] = docs;
+      state.populated[spec.path] = value.map(lookup);
     } else if (value) {
-      const found = (await rowsFor(Related)).find((row) => same(row._id, value));
-      state.populated[spec.path] = found ? projectPlain(plainFrom(Related.schema, found), spec.select) : null;
+      state.populated[spec.path] = lookup(value);
     } else {
       state.populated[spec.path] = null;
     }
@@ -763,15 +863,21 @@ class Query {
   }
 
   async exec() {
-    let rows = (await rowsFor(this.model)).filter((row) => matches(row, this.filter));
+    const firstOnly = this.mode === 'one' && !this._sort;
+    // Match and sort the stored rows (dates are ISO strings, which sort in time
+    // order), and copy only the rows that are returned.
+    let rows = await matchingRaw(this.model, this.filter, firstOnly);
     if (this._sort) rows.sort((left, right) => compareSort(left, right, this._sort));
     if (this.mode === 'one') rows = rows.slice(0, 1);
     if (this._limit != null) rows = rows.slice(0, this._limit);
     const includeHidden = wantsHidden(this._select);
     const projected = selectionIncludes(this._select);
+    // Without virtuals, a projection can drop unused fields before the copy.
+    const projectFirst = projected && !Object.keys(this.model.schema.virtuals || {}).length;
     const output = [];
-    for (const row of rows) {
+    for (const stored of rows) {
       if (this._lean || (projected && !includeHidden)) {
+        const row = revived(this.model, projectFirst ? projectPlain(stored, this._select) : stored);
         let plain = plainFrom(this.model.schema, row);
         if (!includeHidden) {
           for (const key of hiddenNames(this.model.schema)) delete plain[key];
@@ -780,7 +886,7 @@ class Query {
         output.push(plain);
         continue;
       }
-      const doc = buildDocument(this.model, row, { isNew: false, includeHidden });
+      const doc = buildDocument(this.model, revived(this.model, stored), { isNew: false, includeHidden });
       await attachPopulate(doc.$state, this._populate);
       output.push(doc);
     }
@@ -832,36 +938,66 @@ class Model {
   }
 
   async updateMany(filter, update) {
-    return locked(async () => {
-      const rows = (await rowsFor(this)).filter((row) => matches(row, filter));
+    return locked(this.collection, async () => {
+      const rows = (await matchingRaw(this, filter)).map((row) => revived(this, row));
       for (const row of rows) {
         applyUpdate(row, update, false);
         normalize(this.schema, row);
         if (this.schema.options?.timestamps) row.updatedAt = new Date();
-        await persist(this.collection, row);
       }
+      await persistMany(this.collection, rows);
       return { modifiedCount: rows.length };
     });
   }
 
+  /**
+   * Runs several `{ updateOne: { filter, update } }` operations in one round trip.
+   * Each update applies to the latest stored copy, like separate updateOne calls.
+   */
+  async bulkWrite(operations) {
+    const ops = (operations || []).map((op) => op?.updateOne).filter(Boolean);
+    if (!ops.length) return { modifiedCount: 0 };
+    return locked(this.collection, async () => {
+      const changed = new Map();
+      for (const { filter, update } of ops) {
+        const [match] = await matchingRaw(this, filter, true);
+        if (!match) continue;
+        const id = String(match._id);
+        const data = changed.get(id) || revived(this, match);
+        applyUpdate(data, update, false);
+        normalize(this.schema, data);
+        const errors = {};
+        validate(this.schema, data, errors);
+        if (Object.keys(errors).length) throw new ValidationError(errors);
+        if (this.schema.options?.timestamps) data.updatedAt = new Date();
+        changed.set(id, data);
+      }
+      await persistMany(this.collection, [...changed.values()]);
+      return { modifiedCount: changed.size };
+    });
+  }
+
   async deleteOne(filter) {
-    const doc = await this.findOne(filter);
-    if (!doc) return { deletedCount: 0 };
-    await locked(() => removeStored(this.collection, doc._id));
-    return { deletedCount: 1 };
+    return locked(this.collection, async () => {
+      const [row] = await matchingRaw(this, filter, true);
+      if (!row) return { deletedCount: 0 };
+      await removeStored(this.collection, row._id);
+      return { deletedCount: 1 };
+    });
   }
 
   async deleteMany(filter) {
-    return locked(async () => {
-      const rows = (await rowsFor(this)).filter((row) => matches(row, filter));
-      for (const row of rows) await removeStored(this.collection, row._id);
-      return { deletedCount: rows.length };
+    return locked(this.collection, async () => {
+      const ids = (await matchingRaw(this, filter)).map((row) => row._id);
+      await removeMany(this.collection, ids);
+      return { deletedCount: ids.length };
     });
   }
 
   async findOneAndUpdate(filter, update, options = {}) {
-    return locked(async () => {
-      const existing = (await rowsFor(this)).find((row) => matches(row, filter));
+    return locked(this.collection, async () => {
+      const [match] = await matchingRaw(this, filter, true);
+      const existing = match ? revived(this, match) : null;
       if (!existing && !options.upsert) return options.returnDoc === false ? { modifiedCount: 0 } : null;
       const isNew = !existing;
       const data = existing ? { ...existing } : { _id: newId(), ...plainFilter(filter) };
@@ -883,20 +1019,30 @@ class Model {
   }
 
   async findOneAndDelete(filter) {
-    const existing = await this.findOne(filter);
-    if (!existing) return null;
-    await locked(() => removeStored(this.collection, existing._id));
-    return existing;
+    return locked(this.collection, async () => {
+      const [row] = await matchingRaw(this, filter, true);
+      if (!row) return null;
+      const existing = buildTracked(this, revived(this, row), { isNew: false, includeHidden: false });
+      await removeStored(this.collection, row._id);
+      return existing;
+    });
   }
 
   async aggregate(pipeline) {
-    let docs = await rowsFor(this);
-    for (const stage of pipeline || []) {
+    // Stages read the stored rows directly; only the (small) result is copied.
+    const stages = [...(pipeline || [])];
+    const first = stages[0]?.$match ? stages.shift().$match : {};
+    let docs = await matchingRaw(this, first);
+    let raw = true;
+    for (const stage of stages) {
       if (stage.$match) docs = docs.filter((doc) => matches(doc, stage.$match));
       else if (stage.$group) return groupRows(docs, stage.$group);
-      else if (stage.$project) docs = docs.map((doc) => projectStage(doc, stage.$project));
+      else if (stage.$project) {
+        docs = docs.map((doc) => revived(this, projectStage(doc, stage.$project)));
+        raw = false;
+      }
     }
-    return docs;
+    return raw ? docs.map((doc) => revived(this, doc)) : docs;
   }
 }
 
@@ -974,6 +1120,23 @@ async function connect(url, authToken) {
     PRIMARY KEY (collection, id)
   )`);
   cache.clear();
+  await preload();
+}
+
+/** Loads every collection in one round trip, so the first request on each page does not wait on Turso. */
+async function preload() {
+  const result = await client.execute('SELECT collection, id, doc FROM documents');
+  const loaded = new Map();
+  for (const row of result.rows) {
+    const name = String(row.collection);
+    if (!loaded.has(name)) loaded.set(name, new Map());
+    const doc = JSON.parse(row.doc);
+    loaded.get(name).set(String(doc._id ?? row.id), doc);
+  }
+  for (const [name, rows] of loaded) cache.set(name, rows);
+  for (const registered of registry.values()) {
+    if (!cache.has(registered.collection)) cache.set(registered.collection, new Map());
+  }
 }
 
 async function disconnect() {
@@ -986,13 +1149,15 @@ export async function replaceCollection(name, docs) {
   if (!client) throw new Error('Database is not connected');
   await client.execute({ sql: 'DELETE FROM documents WHERE collection = ?', args: [name] });
   cache.delete(name);
-  for (const doc of docs) {
+  const statements = docs.map((doc) => {
     const id = String(doc._id);
-    const stored = { ...doc, _id: id };
-    await client.execute({
+    return {
       sql: 'INSERT INTO documents (collection, id, doc) VALUES (?, ?, ?)',
-      args: [name, id, JSON.stringify(stored)],
-    });
+      args: [name, id, JSON.stringify({ ...doc, _id: id })],
+    };
+  });
+  for (let start = 0; start < statements.length; start += 200) {
+    await client.batch(statements.slice(start, start + 200), 'write');
   }
   cache.delete(name);
 }
