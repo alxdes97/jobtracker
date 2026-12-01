@@ -990,8 +990,16 @@ check('saves each extension version and flags a different copy', async () => {
   assert.equal(listed.status, 200);
   assert.deepEqual(
     listed.payload.extensions.map((item) => item.key).sort(),
-    ['application-track', 'job-tracker'],
+    ['application-track', 'autokey', 'job-tracker'],
   );
+  const desktopCurrent = await call('POST', '/api/extensions/autokey/report', { version: '1.4.0' });
+  assert.equal(desktopCurrent.status, 200);
+  assert.equal(desktopCurrent.payload.update, false);
+  const desktopSaved = await call('PUT', '/api/extensions/autokey', { version: '1.5.0' });
+  assert.equal(desktopSaved.status, 200);
+  const desktopOld = await call('POST', '/api/extensions/autokey/report', { version: '1.4.0' });
+  assert.equal(desktopOld.payload.update, true);
+  assert.equal(desktopOld.payload.version, '1.5.0');
   const track = listed.payload.extensions.find((item) => item.key === 'application-track');
   assert.equal(track.version, '1.2.0');
   assert.match(track.packageVersion, /^\d+\.\d+\.\d+$/);

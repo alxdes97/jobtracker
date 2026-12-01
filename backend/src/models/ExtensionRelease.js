@@ -14,4 +14,5 @@ export const ExtensionRelease = mongoose.model('ExtensionRelease', extensionRele
 export const EXTENSIONS = [
   { key: 'application-track', name: 'Application Track', version: '1.2.0' },
   { key: 'job-tracker', name: 'Job Tracker', version: '1.1.0' },
+  { key: 'autokey', name: 'AutoKey desktop app', version: '1.4.0' },
 ];

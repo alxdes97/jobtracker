@@ -320,9 +320,9 @@ export default function ApplicationTrackerPage() {
               <input className="input mt-1 max-w-sm" value={name} onChange={(event) => setName(event.target.value)} />
             </label>
             <div className="mt-6 border-t border-slate-100 pt-4">
-              <h3 className="text-sm font-semibold text-slate-800">Extension versions</h3>
+              <h3 className="text-sm font-semibold text-slate-800">Extension and app versions</h3>
               <p className="mt-1 text-sm text-slate-500">
-                A Chrome extension notifies its user when its version is different from the one saved here.
+                A Chrome extension or the AutoKey desktop app notifies its user when it is older than the version saved here.
               </p>
               <ul className="mt-3 space-y-3">
                 {extensions.map((extension) => (
