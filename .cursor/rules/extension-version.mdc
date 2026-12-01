@@ -1,0 +1,14 @@
+---
+description: Bump the Chrome extension version whenever its code changes and keep that version visible in the popup
+alwaysApply: true
+---
+
+# Extension version
+
+When a change touches `application-track/` or `ex/`, bump that extension's `manifest.json` `version` in the same change.
+
+- A fix moves the last number: `1.1.0` to `1.1.1`.
+- A new capability moves the middle number: `1.1.1` to `1.2.0`.
+- Leave the server's required version in `ExtensionRelease` alone unless the user asks to require an update.
+
+Each popup shows the version beside the extension name. `popup.js` sets `#version` from `chrome.runtime.getManifest().version`. Keep that label visible.
