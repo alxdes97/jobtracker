@@ -112,6 +112,25 @@ function sameDay(a: Date, b: Date) {
   return a.getFullYear() === b.getFullYear() && a.getMonth() === b.getMonth() && a.getDate() === b.getDate();
 }
 
+function overlapsDay(item: PlacedMeeting, day: Date) {
+  if (item.allDay) return sameDay(item.start, day);
+  const dayStart = startOfDay(day).getTime();
+  const dayEnd = addDays(startOfDay(day), 1).getTime();
+  return item.start.getTime() < dayEnd && item.end.getTime() > dayStart;
+}
+
+/** Clip a timed meeting to one calendar day so overnight blocks can span columns. */
+function clipToDay(item: PlacedMeeting, day: Date): PlacedMeeting | null {
+  if (item.allDay) return sameDay(item.start, day) ? item : null;
+  if (!overlapsDay(item, day)) return null;
+  const dayStart = startOfDay(day);
+  const dayEnd = addDays(dayStart, 1);
+  const start = new Date(Math.max(item.start.getTime(), dayStart.getTime()));
+  const end = new Date(Math.min(item.end.getTime(), dayEnd.getTime()));
+  if (end.getTime() <= start.getTime()) return null;
+  return { ...item, start, end, allDay: false };
+}
+
 function placeMeeting(meeting: CalendarMeeting): PlacedMeeting | null {
   const interview = meeting.interview;
   if (interview.startsAt) {
@@ -754,7 +773,8 @@ function TimeGrid({
 
   function beginMove(event: React.PointerEvent, item: PlacedMeeting) {
     moveSession.current?.stop();
-    const durationMs = Math.max(item.end.getTime() - item.start.getTime(), SNAP_MINUTES * 60 * 1000);
+    const full = placeMeeting(item.meeting) || item;
+    const durationMs = Math.max(full.end.getTime() - full.start.getTime(), SNAP_MINUTES * 60 * 1000);
     const initial: MeetingMove = {
       meeting: item.meeting,
       durationMs,
@@ -763,8 +783,8 @@ function TimeGrid({
       x: event.clientX,
       y: event.clientY,
       moved: false,
-      day: startOfDay(item.start),
-      startMin: item.start.getHours() * 60 + item.start.getMinutes(),
+      day: startOfDay(full.start),
+      startMin: full.start.getHours() * 60 + full.start.getMinutes(),
     };
     moveRef.current = initial;
     setMove(initial);
@@ -985,7 +1005,12 @@ function TimeGrid({
           ))}
         </div>
         {days.map((day) => {
-          const timed = layoutTimed(meetings.filter((item) => !item.allDay && sameDay(item.start, day)));
+          const timed = layoutTimed(
+            meetings
+              .filter((item) => !item.allDay)
+              .map((item) => clipToDay(item, day))
+              .filter((item): item is PlacedMeeting => item != null),
+          );
           return (
             <div
               key={day.toISOString()}
@@ -1011,7 +1036,7 @@ function TimeGrid({
                 const tone = colorFor(item.meeting, theme, palette);
                 return (
                   <div
-                    key={item.meeting.interview._id}
+                    key={`${item.meeting.interview._id}-${day.toISOString()}`}
                     className="absolute cursor-grab touch-none overflow-hidden rounded-md border-l-[3px] py-1 pl-1.5 pr-14 text-left text-[12px] leading-snug"
                     title={`${interviewStepLabel(item.meeting.step || 1)} · ${companyLabel(item.meeting)}${missingConversation(item.meeting) ? ' · No conversation history' : ''}`}
                     style={{
@@ -1244,7 +1269,8 @@ function MonthView({
   function beginMonthMove(event: React.PointerEvent, item: PlacedMeeting) {
     if (item.allDay || !item.meeting.interview.startsAt) return;
     session.current?.stop();
-    const durationMs = Math.max(item.end.getTime() - item.start.getTime(), SNAP_MINUTES * 60 * 1000);
+    const full = placeMeeting(item.meeting) || item;
+    const durationMs = Math.max(full.end.getTime() - full.start.getTime(), SNAP_MINUTES * 60 * 1000);
     const initial: MeetingMove = {
       meeting: item.meeting,
       durationMs,
@@ -1253,8 +1279,8 @@ function MonthView({
       x: event.clientX,
       y: event.clientY,
       moved: false,
-      day: startOfDay(item.start),
-      startMin: item.start.getHours() * 60 + item.start.getMinutes(),
+      day: startOfDay(full.start),
+      startMin: full.start.getHours() * 60 + full.start.getMinutes(),
     };
     moveRef.current = initial;
     setMove(initial);
@@ -1333,7 +1359,9 @@ function MonthView({
       {cells.map((day, index) => {
         const inMonth = day.getMonth() === cursor.getMonth();
         const isToday = sameDay(day, today);
-        const items = meetings.filter((item) => sameDay(item.start, day));
+        const items = meetings
+          .map((item) => clipToDay(item, day))
+          .filter((item): item is PlacedMeeting => item != null);
         const visible = items.slice(0, 3);
         const hidden = items.length - visible.length;
         const label = day.getDate() === 1 ? `${MONTHS_SHORT[day.getMonth()]} ${day.getDate()}` : String(day.getDate());
@@ -1368,7 +1396,7 @@ function MonthView({
             <div className="mt-0.5 min-h-0 flex-1 space-y-0.5 overflow-hidden px-1 pb-1">
               {visible.map((item) => (
                 <EventChip
-                  key={item.meeting.interview._id}
+                  key={`${item.meeting.interview._id}-${day.toISOString()}`}
                   item={item}
                   theme={theme}
                   palette={palette}
@@ -1528,8 +1556,9 @@ function BlockActions({
 }
 
 function blockStyle(start: Date, end: Date) {
-  const startMin = start.getHours() * 60 + start.getMinutes();
-  const endMin = Math.max(end.getHours() * 60 + end.getMinutes(), startMin + 30);
+  const dayStart = startOfDay(start).getTime();
+  const startMin = (start.getTime() - dayStart) / 60000;
+  const endMin = Math.max((end.getTime() - dayStart) / 60000, startMin + SNAP_MINUTES);
   const viewStart = START_HOUR * 60;
   const viewEnd = END_HOUR * 60;
   const topMin = Math.max(startMin, viewStart);
