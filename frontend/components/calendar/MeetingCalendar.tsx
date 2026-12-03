@@ -169,6 +169,7 @@ const POPULAR_ZONES = [
   'America/New_York',
   'America/Chicago',
   'America/Denver',
+  'America/Phoenix',
   'America/Los_Angeles',
   'America/Toronto',
   'Europe/London',
@@ -214,6 +215,21 @@ function zoneInfo(timeZone: string, date = new Date()) {
   }
   const city = (timeZone.split('/').slice(1).join(' / ') || timeZone).replace(/_/g, ' ');
   return { timeZone, abbr, city };
+}
+
+/** Season-free names such as "MT" and "Mountain Time", so a search for MT finds MST and MDT zones. */
+function zoneGenericNames(timeZone: string) {
+  return (['shortGeneric', 'longGeneric'] as const)
+    .map((timeZoneName) => {
+      try {
+        return new Intl.DateTimeFormat('en-US', { timeZone, timeZoneName })
+          .formatToParts(new Date())
+          .find((part) => part.type === 'timeZoneName')?.value || '';
+      } catch {
+        return '';
+      }
+    })
+    .join(' ');
 }
 
 function zonedClock(date: Date, timeZone: string, withMinutes: boolean) {
@@ -1146,7 +1162,7 @@ function TimeZonePicker({
       .filter((zone) => {
         if (!q) return true;
         const info = zoneInfo(zone);
-        return `${zone} ${info.city} ${info.abbr}`.toLowerCase().includes(q);
+        return `${zone} ${info.city} ${info.abbr} ${zoneGenericNames(zone)}`.toLowerCase().includes(q);
       })
       .slice(0, 40);
   }, [existing, query]);
@@ -2076,6 +2092,7 @@ function MeetingDetailsModal({ meeting, onClose }: { meeting: CalendarMeeting | 
         </p>
         <p>{when}</p>
         <p>Interviewer: {interview.interviewers.map((person) => person.name).join(', ') || 'Not recorded'}</p>
+        <p>Resume: {(meeting.profiles ?? []).join(', ') || 'Not set'}</p>
         {(meeting.lineup?.length ?? 0) > 1 ? (
           <ul className="space-y-1 rounded-md border border-slate-200 px-3 py-2">
             {meeting.lineup.map((item) => (

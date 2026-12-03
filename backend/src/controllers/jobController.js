@@ -218,7 +218,7 @@ function withDerived(jobDoc, options = {}) {
   };
 }
 
-function jobProfileNames(job, profileById) {
+export function jobProfileNames(job, profileById) {
   const names = [];
   for (const item of job.resumes || []) {
     const fromLibrary = item.libraryResume ? profileById.get(String(item.libraryResume)) : '';

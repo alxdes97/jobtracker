@@ -295,6 +295,7 @@ check('tells AutoKey which interviews in the next hour are due', async () => {
   const soon = first.payload.due.find((item) => item.interviewId === soonId);
   assert.equal(soon.companyName, 'Stride');
   assert.equal(soon.interviewer, 'Soon Person');
+  assert.equal(soon.resume, '');
   assert.equal(soon.remindEveryMinutes, 10);
   assert.match(soon.stepLabel, /^\d+(st|nd|rd|th) interview$/);
   assert.match(soon.remainingLabel, /minute/);
@@ -314,6 +315,14 @@ check('tells AutoKey which interviews in the next hour are due', async () => {
   assert.equal(dueAgain.includes(soonId), false);
   assert.ok(dueAgain.includes(closeId));
   assert.ok(second.payload.upcoming.some((item) => item.interviewId === soonId && item.due === false));
+
+  const attached = await call('POST', `/api/jobs/${jobId}/resumes`, { name: 'Reminder Resume' });
+  assert.equal(attached.status, 201);
+  const withResume = await call('GET', '/api/autokey/reminders');
+  const soonWithResume = withResume.payload.upcoming.find((item) => item.interviewId === soonId);
+  assert.equal(soonWithResume.resume, 'Reminder Resume');
+  const resumeId = attached.payload.job.resumes.find((item) => item.name === 'Reminder Resume')._id;
+  await call('DELETE', `/api/jobs/${jobId}/resumes/${resumeId}`);
 });
 
 check('adds, edits and removes a job note', async () => {

@@ -33,7 +33,7 @@ export function isReminderDue(lastNotifiedAt, everyMinutes, now) {
   return elapsed >= everyMinutes * 60 * 1000;
 }
 
-export function describeReminder({ job, interview, step, start }, now, lastNotifiedAt) {
+export function describeReminder({ job, interview, step, start, resumes = [] }, now, lastNotifiedAt) {
   const remainingMs = start.getTime() - now.getTime();
   const every = remindEveryMinutes(remainingMs);
   const names = (interview.interviewers || [])
@@ -47,6 +47,7 @@ export function describeReminder({ job, interview, step, start }, now, lastNotif
     step,
     stepLabel: interviewStepLabel(step),
     interviewer: names.join(', ') || 'Not set',
+    resume: resumes.join(', '),
     startsAt: start.toISOString(),
     remainingMinutes: Math.max(0, Math.floor(remainingMs / 60000)),
     remainingLabel: remainingLabel(remainingMs),

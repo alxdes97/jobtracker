@@ -2,6 +2,8 @@ import mongoose from '../db/mongoose.js';
 import { Job } from '../models/Job.js';
 import { AutoKeyNotice } from '../models/AutoKeyNotice.js';
 import { AutoKeyConfig } from '../models/AutoKeyConfig.js';
+import { Resume } from '../models/Resume.js';
+import { jobProfileNames } from './jobController.js';
 import { ApiError, asyncHandler } from '../utils/apiError.js';
 import { HORIZON_MS, describeReminder } from '../utils/autokeySchedule.js';
 import { exportAutoKeyConfig, normalizeAutoKeyConfig, publicAutoKeyConfig } from '../utils/autokeyConfig.js';
@@ -26,9 +28,14 @@ function upcomingInterviews(jobs, now) {
 export const listReminders = asyncHandler(async (req, res) => {
   const now = new Date();
   const jobs = await Job.find({ user: req.user._id, archived: false }).select(
-    'title companyName interviews',
+    'title companyName interviews resumes',
   );
   const candidates = upcomingInterviews(jobs, now);
+  const library = candidates.length
+    ? await Resume.find({ user: req.user._id }).select('name').lean()
+    : [];
+  const profileById = new Map(library.map((resume) => [String(resume._id), resume.name]));
+  for (const item of candidates) item.resumes = jobProfileNames(item.job, profileById);
   const ids = candidates.map((item) => item.interview._id);
   const notices = ids.length
     ? await AutoKeyNotice.find({ user: req.user._id, interview: { $in: ids } })
