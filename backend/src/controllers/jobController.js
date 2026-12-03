@@ -144,6 +144,29 @@ async function advanceToInterviewing(job) {
   return true;
 }
 
+function scheduledOnCalendar(interview) {
+  return Boolean(interview?.date || interview?.startsAt);
+}
+
+/** A job leaves Interviewing for Closed once none of its interviews remain on the calendar. */
+async function closeIfOffCalendar(job) {
+  if (job.status !== 'Interviewing') return false;
+  if ((job.interviews || []).some(scheduledOnCalendar)) return false;
+  const previousStatus = job.status;
+  const last = await Job.findOne({ user: job.user, status: 'Closed', _id: { $ne: job._id } })
+    .sort({ order: -1 })
+    .select('order');
+  job.status = 'Closed';
+  job.order = (last?.order ?? -1) + 1;
+  job.statusHistory.push({ status: 'Closed', changedAt: new Date() });
+  if (!job.checklist.some((item) => item.stage === 'Closed')) {
+    job.checklist.push(...guidanceFor('Closed'));
+  }
+  await job.save();
+  await renumberColumn(job.user, previousStatus);
+  return true;
+}
+
 /**
  * Renumbers a column 0..n-1 in its current order. `pinned` puts one job at a
  * slot first. Only the `order` field is written, all in one round trip.
@@ -811,7 +834,7 @@ export const deleteInterview = asyncHandler(async (req, res) => {
 
   const storedNames = (interview.attachments || []).map((attachment) => attachment.storedName);
   interview.deleteOne();
-  await job.save();
+  if (!(await closeIfOffCalendar(job))) await job.save();
   await Promise.all(storedNames.map((storedName) => removeStoredFile(storedName)));
   res.json({ job: withDerived(job) });
 });

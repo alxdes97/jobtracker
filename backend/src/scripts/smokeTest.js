@@ -227,6 +227,34 @@ check('saves a meeting onto the job and the calendar', async () => {
   assert.deepEqual(meeting.profiles, []);
 });
 
+check('moves a job to Closed when its last calendar meeting is removed', async () => {
+  const created = await call('POST', '/api/jobs', {
+    title: 'Calendar Close',
+    companyName: 'Stride',
+  });
+  assert.equal(created.status, 201);
+  const id = created.payload.job._id;
+  const first = await call('POST', `/api/jobs/${id}/meetings`, {
+    startsAt: '2026-12-01T23:00:00.000Z',
+    endsAt: '2026-12-02T00:30:00.000Z',
+    interviewer: 'Alex',
+  });
+  const second = await call('POST', `/api/jobs/${id}/meetings`, {
+    startsAt: '2026-12-03T16:00:00.000Z',
+    endsAt: '2026-12-03T17:00:00.000Z',
+    interviewer: 'Blake',
+  });
+  assert.equal(second.payload.job.status, 'Interviewing');
+  const firstId = first.payload.job.interviews.at(-1)._id;
+  const kept = await call('DELETE', `/api/jobs/${id}/interviews/${firstId}`);
+  assert.equal(kept.payload.job.status, 'Interviewing');
+  const lastId = second.payload.job.interviews.at(-1)._id;
+  const closed = await call('DELETE', `/api/jobs/${id}/interviews/${lastId}`);
+  assert.equal(closed.payload.job.status, 'Closed');
+  assert.ok(closed.payload.job.statusHistory.some((event) => event.status === 'Closed'));
+  await call('DELETE', `/api/jobs/${id}`);
+});
+
 check('requires sign-in before AutoKey can read reminders', async () => {
   const saved = token;
   token = '';
