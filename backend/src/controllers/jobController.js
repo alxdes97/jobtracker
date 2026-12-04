@@ -409,6 +409,7 @@ export const createMeeting = asyncHandler(async (req, res) => {
     interviewers: [{ name: interviewer.slice(0, 120), title: '' }],
     conversation,
     feedback: feedback ? [{ body: feedback }] : [],
+    updatedAt: new Date(),
   });
   if (!(await advanceToInterviewing(job))) await job.save();
   const interview = job.interviews[job.interviews.length - 1];
@@ -769,7 +770,7 @@ export const addInterview = asyncHandler(async (req, res) => {
   const job = await Job.findOne({ _id: req.params.id, user: req.user._id });
   if (!job) throw ApiError.notFound('Job not found');
 
-  job.interviews.push({ type: interviewKind(job.interviews.length) });
+  job.interviews.push({ type: interviewKind(job.interviews.length), updatedAt: new Date() });
   if (!(await advanceToInterviewing(job))) await job.save();
   const interview = job.interviews[job.interviews.length - 1];
   res.status(201).json({ job: withDerived(job), interviewId: interview._id });
@@ -821,6 +822,7 @@ export const updateInterview = asyncHandler(async (req, res) => {
     interview.feedback = body ? [{ body }] : [];
   }
 
+  interview.updatedAt = new Date();
   await job.save();
   res.json({ job: withDerived(job) });
 });
@@ -850,6 +852,7 @@ export const addInterviewer = asyncHandler(async (req, res) => {
   if (!interview) throw ApiError.notFound('Interview not found');
 
   interview.interviewers.push({ name, title: String(req.body.title || '').trim() });
+  interview.updatedAt = new Date();
   await job.save();
   res.status(201).json({ job: withDerived(job) });
 });
@@ -865,6 +868,7 @@ export const deleteInterviewer = asyncHandler(async (req, res) => {
   if (!interviewer) throw ApiError.notFound('Interviewer not found');
 
   interviewer.deleteOne();
+  interview.updatedAt = new Date();
   await job.save();
   res.json({ job: withDerived(job) });
 });
@@ -892,6 +896,7 @@ export const addConversationEntry = asyncHandler(async (req, res) => {
     speaker: String(req.body.speaker || '').trim(),
     message,
   });
+  interview.updatedAt = new Date();
   await job.save();
   res.status(201).json({ job: withDerived(job) });
 });
@@ -910,6 +915,7 @@ export const updateConversationEntry = asyncHandler(async (req, res) => {
 
   entry.message = message;
   if ('speaker' in req.body) entry.speaker = String(req.body.speaker || '').trim().slice(0, 80);
+  interview.updatedAt = new Date();
   await job.save();
   res.json({ job: withDerived(job) });
 });
@@ -925,6 +931,7 @@ export const deleteConversationEntry = asyncHandler(async (req, res) => {
   if (!entry) throw ApiError.notFound('Conversation entry not found');
 
   entry.deleteOne();
+  interview.updatedAt = new Date();
   await job.save();
   res.json({ job: withDerived(job) });
 });
@@ -941,6 +948,7 @@ export const addFeedback = asyncHandler(async (req, res) => {
 
   if (!interview.feedback) interview.feedback = [];
   interview.feedback.push({ body });
+  interview.updatedAt = new Date();
   await job.save();
   res.status(201).json({ job: withDerived(job) });
 });
@@ -956,6 +964,7 @@ export const deleteFeedback = asyncHandler(async (req, res) => {
   if (!note) throw ApiError.notFound('Feedback not found');
 
   note.deleteOne();
+  interview.updatedAt = new Date();
   await job.save();
   res.json({ job: withDerived(job) });
 });
@@ -971,8 +980,46 @@ export const addPracticeSession = asyncHandler(async (req, res) => {
   if (!interview) throw ApiError.notFound('Interview not found');
 
   interview.practiceSessions.push({ notes });
+  interview.updatedAt = new Date();
   await job.save();
   res.status(201).json({ job: withDerived(job) });
+});
+
+const EVENT_LIMIT = 4000;
+
+export const addInterviewEvent = asyncHandler(async (req, res) => {
+  const text = String(req.body.text || '').trim();
+  if (!text) throw ApiError.badRequest('Event text is required');
+  if (text.length > EVENT_LIMIT) throw ApiError.badRequest('Event text is too long');
+
+  const job = await Job.findOne({ _id: req.params.id, user: req.user._id });
+  if (!job) throw ApiError.notFound('Job not found');
+
+  const interview = job.interviews.id(req.params.interviewId);
+  if (!interview) throw ApiError.notFound('Interview not found');
+
+  const now = new Date();
+  if (!interview.events) interview.events = [];
+  interview.events.push({ text, createdAt: now });
+  interview.updatedAt = now;
+  await job.save();
+  res.status(201).json({ job: withDerived(job) });
+});
+
+export const deleteInterviewEvent = asyncHandler(async (req, res) => {
+  const job = await Job.findOne({ _id: req.params.id, user: req.user._id });
+  if (!job) throw ApiError.notFound('Job not found');
+
+  const interview = job.interviews.id(req.params.interviewId);
+  if (!interview) throw ApiError.notFound('Interview not found');
+
+  const item = (interview.events || []).id?.(req.params.eventId);
+  if (!item) throw ApiError.notFound('Event not found');
+
+  item.deleteOne();
+  interview.updatedAt = new Date();
+  await job.save();
+  res.json({ job: withDerived(job) });
 });
 
 export const addInterviewAttachment = asyncHandler(async (req, res) => {
@@ -1002,6 +1049,7 @@ export const addInterviewAttachment = asyncHandler(async (req, res) => {
   });
 
   try {
+    interview.updatedAt = new Date();
     await job.save();
   } catch (error) {
     await removeStoredFile(storedName);
@@ -1036,6 +1084,7 @@ export const deleteInterviewAttachment = asyncHandler(async (req, res) => {
 
   const storedName = attachment.storedName;
   attachment.deleteOne();
+  interview.updatedAt = new Date();
   await job.save();
   await removeStoredFile(storedName);
   res.json({ job: withDerived(job) });

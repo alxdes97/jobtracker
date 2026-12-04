@@ -55,6 +55,7 @@ router.get('/jobs', jobs.listJobs);
 router.get('/calendar', jobs.listMeetings);
 router.get('/autokey/reminders', autokey.listReminders);
 router.post('/autokey/reminders/ack', autokey.ackReminders);
+router.get('/autokey/stale-jobs', autokey.listStaleJobs);
 router.get('/autokey/config/export', autokey.exportConfig);
 router.get('/autokey/config', autokey.getConfig);
 router.put('/autokey/config', autokey.saveConfig);
@@ -100,6 +101,8 @@ router.delete(
 router.post('/jobs/:id/interviews/:interviewId/feedback', jobs.addFeedback);
 router.delete('/jobs/:id/interviews/:interviewId/feedback/:feedbackId', jobs.deleteFeedback);
 router.post('/jobs/:id/interviews/:interviewId/practice', jobs.addPracticeSession);
+router.post('/jobs/:id/interviews/:interviewId/events', jobs.addInterviewEvent);
+router.delete('/jobs/:id/interviews/:interviewId/events/:eventId', jobs.deleteInterviewEvent);
 router.post(
   '/jobs/:id/interviews/:interviewId/attachments',
   jobs.interviewAttachmentUpload,

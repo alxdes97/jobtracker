@@ -6,6 +6,7 @@ import { Resume } from '../models/Resume.js';
 import { jobProfileNames } from './jobController.js';
 import { ApiError, asyncHandler } from '../utils/apiError.js';
 import { HORIZON_MS, describeReminder } from '../utils/autokeySchedule.js';
+import { STALE_AFTER_DAYS, staleJobs } from '../utils/staleJobs.js';
 import { exportAutoKeyConfig, normalizeAutoKeyConfig, publicAutoKeyConfig } from '../utils/autokeyConfig.js';
 
 function upcomingInterviews(jobs, now) {
@@ -53,6 +54,14 @@ export const listReminders = asyncHandler(async (req, res) => {
     upcoming,
     due: upcoming.filter((item) => item.due),
   });
+});
+
+export const listStaleJobs = asyncHandler(async (req, res) => {
+  const now = new Date();
+  const jobs = await Job.find({ user: req.user._id, archived: false }).select(
+    'title companyName status archived interviews',
+  );
+  res.json({ now: now.toISOString(), days: STALE_AFTER_DAYS, jobs: staleJobs(jobs, now) });
 });
 
 export const ackReminders = asyncHandler(async (req, res) => {

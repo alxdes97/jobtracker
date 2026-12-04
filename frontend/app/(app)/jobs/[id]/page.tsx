@@ -306,6 +306,12 @@ export default function JobDetailPage() {
             onDeleteFeedback={async (interviewId, feedbackId) =>
               setJob((await api.deleteFeedback(id, interviewId, feedbackId)).job)
             }
+            onAddEvent={async (interviewId, text) =>
+              setJob((await api.addInterviewEvent(id, interviewId, text)).job)
+            }
+            onDeleteEvent={async (interviewId, eventId) =>
+              setJob((await api.deleteInterviewEvent(id, interviewId, eventId)).job)
+            }
             onAddAttachment={async (interviewId, file) =>
               setJob((await api.uploadInterviewAttachment(id, interviewId, file)).job)
             }

@@ -99,8 +99,19 @@ const feedbackNoteSchema = new mongoose.Schema(
   { _id: true },
 );
 
+const interviewEventSchema = new mongoose.Schema(
+  {
+    text: { type: String, required: true, trim: true },
+    createdAt: { type: Date, default: Date.now },
+  },
+  { _id: true },
+);
+
 const interviewSchema = new mongoose.Schema(
   {
+    /** Set whenever the interview or anything on it changes. Older interviews have none. */
+    updatedAt: { type: Date, default: null },
+    events: { type: [interviewEventSchema], default: [] },
     date: { type: Date, default: null },
     startsAt: { type: Date, default: null },
     endsAt: { type: Date, default: null },

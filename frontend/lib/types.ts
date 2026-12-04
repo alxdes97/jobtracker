@@ -92,8 +92,16 @@ export interface InterviewAttachment {
   createdAt: string;
 }
 
+export interface InterviewEvent {
+  _id: string;
+  text: string;
+  createdAt: string;
+}
+
 export interface Interview {
   _id: string;
+  updatedAt?: string | null;
+  events?: InterviewEvent[];
   date: string | null;
   startsAt?: string | null;
   endsAt?: string | null;

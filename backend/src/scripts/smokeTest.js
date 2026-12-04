@@ -5,6 +5,7 @@
 import assert from 'node:assert/strict';
 import { createApp } from '../app.js';
 import { connectDatabase, disconnectDatabase } from '../config/db.js';
+import { interviewLastModified, staleJobs } from '../utils/staleJobs.js';
 
 let token = '';
 let baseUrl = '';
@@ -323,6 +324,55 @@ check('tells AutoKey which interviews in the next hour are due', async () => {
   assert.equal(soonWithResume.resume, 'Reminder Resume');
   const resumeId = attached.payload.job.resumes.find((item) => item.name === 'Reminder Resume')._id;
   await call('DELETE', `/api/jobs/${jobId}/resumes/${resumeId}`);
+});
+
+check('adds and removes a timed event on a meeting', async () => {
+  const before = Date.now();
+  const created = await call('POST', `/api/jobs/${jobId}/interviews`);
+  assert.equal(created.status, 201);
+  const interviewId = created.payload.interviewId;
+  const added = await call('POST', `/api/jobs/${jobId}/interviews/${interviewId}/events`, {
+    text: 'Recruiter emailed the next steps',
+  });
+  assert.equal(added.status, 201);
+  const interview = added.payload.job.interviews.find((item) => item._id === interviewId);
+  assert.equal(interview.events.length, 1);
+  assert.equal(interview.events[0].text, 'Recruiter emailed the next steps');
+  assert.ok(new Date(interview.events[0].createdAt).getTime() >= before);
+  assert.ok(new Date(interview.updatedAt).getTime() >= before);
+  const empty = await call('POST', `/api/jobs/${jobId}/interviews/${interviewId}/events`, { text: '  ' });
+  assert.equal(empty.status, 400);
+  const removed = await call(
+    'DELETE',
+    `/api/jobs/${jobId}/interviews/${interviewId}/events/${interview.events[0]._id}`,
+  );
+  assert.equal(removed.status, 200);
+  assert.equal(removed.payload.job.interviews.find((item) => item._id === interviewId).events.length, 0);
+  await call('DELETE', `/api/jobs/${jobId}/interviews/${interviewId}`);
+
+  const stale = await call('GET', '/api/autokey/stale-jobs');
+  assert.equal(stale.status, 200);
+  assert.equal(stale.payload.days, 7);
+  assert.equal(stale.payload.jobs.some((item) => item.jobId === jobId), false);
+});
+
+check('lists jobs whose interviews have not changed for a week', async () => {
+  const now = new Date('2026-12-04T12:00:00.000Z');
+  const daysAgo = (days) => new Date(now.getTime() - days * 24 * 60 * 60 * 1000).toISOString();
+  const jobs = [
+    { _id: 'old', title: 'Old', companyName: 'A', status: 'Interviewing', interviews: [{ updatedAt: daysAgo(10) }] },
+    { _id: 'fresh', title: 'Fresh', companyName: 'B', status: 'Interviewing', interviews: [{ updatedAt: daysAgo(10) }, { updatedAt: daysAgo(2) }] },
+    { _id: 'closed', title: 'Closed', companyName: 'C', status: 'Closed', interviews: [{ updatedAt: daysAgo(30) }] },
+    { _id: 'none', title: 'None', companyName: 'D', status: 'Applied', interviews: [] },
+    { _id: 'legacy', title: 'Legacy', companyName: 'E', status: 'Interviewing', interviews: [{ startsAt: daysAgo(20), feedback: [{ createdAt: daysAgo(8) }] }] },
+    { _id: 'edge', title: 'Edge', companyName: 'F', status: 'Interviewing', interviews: [{ updatedAt: daysAgo(6.9) }] },
+  ];
+  const found = staleJobs(jobs, now);
+  assert.deepEqual(found.map((item) => item.jobId), ['old', 'legacy']);
+  assert.equal(found[0].daysSince, 10);
+  assert.equal(found[0].lastModifiedAt, daysAgo(10));
+  assert.equal(found[1].daysSince, 8);
+  assert.equal(interviewLastModified({ date: daysAgo(3) }), new Date(daysAgo(3)).getTime());
 });
 
 check('adds, edits and removes a job note', async () => {
@@ -1029,14 +1079,14 @@ check('saves each extension version and flags a different copy', async () => {
     listed.payload.extensions.map((item) => item.key).sort(),
     ['application-track', 'autokey', 'job-tracker'],
   );
-  const desktopCurrent = await call('POST', '/api/extensions/autokey/report', { version: '1.4.0' });
+  const desktopCurrent = await call('POST', '/api/extensions/autokey/report', { version: '1.5.0' });
   assert.equal(desktopCurrent.status, 200);
   assert.equal(desktopCurrent.payload.update, false);
-  const desktopSaved = await call('PUT', '/api/extensions/autokey', { version: '1.5.0' });
+  const desktopSaved = await call('PUT', '/api/extensions/autokey', { version: '1.6.0' });
   assert.equal(desktopSaved.status, 200);
-  const desktopOld = await call('POST', '/api/extensions/autokey/report', { version: '1.4.0' });
+  const desktopOld = await call('POST', '/api/extensions/autokey/report', { version: '1.5.0' });
   assert.equal(desktopOld.payload.update, true);
-  assert.equal(desktopOld.payload.version, '1.5.0');
+  assert.equal(desktopOld.payload.version, '1.6.0');
   const track = listed.payload.extensions.find((item) => item.key === 'application-track');
   assert.equal(track.version, '1.2.0');
   assert.match(track.packageVersion, /^\d+\.\d+\.\d+$/);

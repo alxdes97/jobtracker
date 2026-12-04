@@ -201,6 +201,15 @@ export const api = {
       method: 'POST',
       body: body({ body: bodyText }),
     }),
+  addInterviewEvent: (id: string, interviewId: string, text: string) =>
+    request<{ job: Job }>(`/jobs/${id}/interviews/${interviewId}/events`, {
+      method: 'POST',
+      body: body({ text }),
+    }),
+  deleteInterviewEvent: (id: string, interviewId: string, eventId: string) =>
+    request<{ job: Job }>(`/jobs/${id}/interviews/${interviewId}/events/${eventId}`, {
+      method: 'DELETE',
+    }),
   deleteFeedback: (id: string, interviewId: string, feedbackId: string) =>
     request<{ job: Job }>(`/jobs/${id}/interviews/${interviewId}/feedback/${feedbackId}`, {
       method: 'DELETE',

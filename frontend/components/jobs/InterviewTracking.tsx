@@ -5,6 +5,16 @@ import { CopyIcon, DownloadIcon, PencilIcon, PlusIcon, TrashIcon } from '@/compo
 import { downloadInterviewAttachment } from '@/lib/api';
 import { copyText } from '@/lib/clipboard';
 import { formatDate, toDateInput } from '@/lib/format';
+
+function formatDateTime(value: string) {
+  return new Date(value).toLocaleString('en-US', {
+    month: 'short',
+    day: 'numeric',
+    year: 'numeric',
+    hour: 'numeric',
+    minute: '2-digit',
+  });
+}
 import { INTERVIEW_FORMATS, INTERVIEW_TYPES, type Interview } from '@/lib/types';
 
 interface InterviewTrackingProps {
@@ -21,6 +31,8 @@ interface InterviewTrackingProps {
   onDeleteConversation: (interviewId: string, entryId: string) => Promise<void>;
   onAddFeedback: (interviewId: string, body: string) => Promise<void>;
   onDeleteFeedback: (interviewId: string, feedbackId: string) => Promise<void>;
+  onAddEvent: (interviewId: string, text: string) => Promise<void>;
+  onDeleteEvent: (interviewId: string, eventId: string) => Promise<void>;
   onAddAttachment: (interviewId: string, file: File) => Promise<void>;
   onDeleteAttachment: (interviewId: string, attachmentId: string) => Promise<void>;
   onAddPractice: (interviewId: string, notes: string) => Promise<void>;
@@ -50,6 +62,8 @@ export function InterviewTracking({
   onDeleteConversation,
   onAddFeedback,
   onDeleteFeedback,
+  onAddEvent,
+  onDeleteEvent,
   onAddAttachment,
   onDeleteAttachment,
   onAddPractice,
@@ -67,6 +81,8 @@ export function InterviewTracking({
   const [copied, setCopied] = useState(false);
   const [feedbackOpen, setFeedbackOpen] = useState(false);
   const [feedbackBody, setFeedbackBody] = useState('');
+  const [eventOpen, setEventOpen] = useState(false);
+  const [eventText, setEventText] = useState('');
   const [practiceOpen, setPracticeOpen] = useState(false);
   const [practiceNotes, setPracticeNotes] = useState('');
   const [busy, setBusy] = useState(false);
@@ -167,6 +183,19 @@ export function InterviewTracking({
       await onAddFeedback(selected._id, feedbackBody.trim());
       setFeedbackBody('');
       setFeedbackOpen(false);
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function handleAddEvent(event: React.FormEvent) {
+    event.preventDefault();
+    if (!selected || !eventText.trim()) return;
+    setBusy(true);
+    try {
+      await onAddEvent(selected._id, eventText.trim());
+      setEventText('');
+      setEventOpen(false);
     } finally {
       setBusy(false);
     }
@@ -545,6 +574,73 @@ export function InterviewTracking({
                   >
                     <PlusIcon className="h-4 w-4" />
                     Add feedback
+                  </button>
+                )}
+              </div>
+
+              <div className="mt-5">
+                <h4 className="text-sm font-semibold text-slate-800">Events</h4>
+                {selected.updatedAt ? (
+                  <p className="mt-0.5 text-xs text-slate-400">Last changed {formatDateTime(selected.updatedAt)}</p>
+                ) : null}
+                {(selected.events ?? []).length > 0 ? (
+                  <ul className="mt-2 space-y-1">
+                    {[...(selected.events ?? [])].reverse().map((item) => (
+                      <li
+                        key={item._id}
+                        className="flex items-start justify-between gap-2 rounded border border-slate-200 px-3 py-2 text-sm"
+                      >
+                        <div>
+                          <p className="text-xs text-slate-400">{formatDateTime(item.createdAt)}</p>
+                          <p className="mt-0.5 whitespace-pre-wrap text-slate-700">{item.text}</p>
+                        </div>
+                        <button
+                          type="button"
+                          className="text-slate-400 hover:text-red-600"
+                          aria-label="Remove event"
+                          onClick={() => onDeleteEvent(selected._id, item._id)}
+                        >
+                          <TrashIcon />
+                        </button>
+                      </li>
+                    ))}
+                  </ul>
+                ) : null}
+
+                {eventOpen ? (
+                  <form onSubmit={handleAddEvent} className="mt-3 space-y-2">
+                    <textarea
+                      className="input min-h-[64px]"
+                      placeholder="What happened, e.g. recruiter emailed the next steps"
+                      value={eventText}
+                      onChange={(event) => setEventText(event.target.value)}
+                      autoFocus
+                      required
+                    />
+                    <div className="flex gap-2">
+                      <button type="submit" className="btn-primary" disabled={busy || !eventText.trim()}>
+                        Save
+                      </button>
+                      <button
+                        type="button"
+                        className="btn-secondary"
+                        onClick={() => {
+                          setEventOpen(false);
+                          setEventText('');
+                        }}
+                      >
+                        Cancel
+                      </button>
+                    </div>
+                  </form>
+                ) : (
+                  <button
+                    type="button"
+                    className="mt-2 flex items-center gap-1 text-sm font-medium text-amber-700 hover:text-amber-800"
+                    onClick={() => setEventOpen(true)}
+                  >
+                    <PlusIcon className="h-4 w-4" />
+                    Add event
                   </button>
                 )}
               </div>
