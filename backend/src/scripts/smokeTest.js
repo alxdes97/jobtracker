@@ -246,10 +246,15 @@ check('Pending quiet gaps are 1 day, 3 days, then 1 week by event count', () => 
     interviews: [{ startsAt, events: events.map((createdAt, index) => ({ text: `e${index}`, createdAt })) }],
   });
 
-  assert.equal(pendingQuietGapDays(job([], daysAgo(2))), 1);
+  assert.equal(pendingQuietGapDays(job([], daysAgo(2))), null);
   assert.equal(pendingQuietGapDays(job([daysAgo(5)], daysAgo(5))), 1);
   assert.equal(pendingQuietGapDays(job([daysAgo(10), daysAgo(5)], daysAgo(5))), 3);
   assert.equal(pendingQuietGapDays(job([daysAgo(20), daysAgo(10), daysAgo(5)], daysAgo(5))), 7);
+
+  // Meeting changes alone are not events — stay Interviewing until an Add-event ages out.
+  const noEvents = job([], daysAgo(5));
+  assert.equal(shouldBeInterviewing(noEvents, now), true);
+  assert.equal(isQuietEnoughForPending(noEvents, now), false);
 
   const recentOne = job([daysAgo(0.2)], daysAgo(2));
   assert.equal(shouldBeInterviewing(recentOne, now), true);

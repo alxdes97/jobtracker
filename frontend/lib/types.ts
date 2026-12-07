@@ -180,7 +180,7 @@ export interface Job {
   url: string;
   description: string;
   status: JobStatus;
-  /** Pending only: whole days since the newest interview event (or last interview activity). */
+  /** Pending only: whole days since the newest "+ Add event" entry. */
   daysSinceLastEvent?: number | null;
   order: number;
   salaryMin: number | null;

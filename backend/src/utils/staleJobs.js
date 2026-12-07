@@ -77,19 +77,18 @@ export function interviewEventCount(job) {
 }
 
 /**
- * Quiet days before Pending: 1st event → 1 day, 2nd → 3 days, 3rd+ → 1 week.
- * Jobs with no timed events use the 1-day gap.
+ * Quiet days before Pending: 1st Add-event → 1 day, 2nd → 3 days, 3rd+ → 1 week.
+ * Meeting edits and other notes do not count; only "+ Add event" entries do.
  */
 export function pendingQuietGapDays(job) {
   const count = interviewEventCount(job);
   if (count >= 3) return LATER_NOTICE_DAYS;
   if (count === 2) return SECOND_NOTICE_DAYS;
-  return FIRST_NOTICE_DAYS;
+  if (count === 1) return FIRST_NOTICE_DAYS;
+  return null;
 }
 
-/**
- * Newest timed interview event, then other interview timestamps, then Pending history / dateSaved.
- */
+/** Newest "+ Add event" timestamp only. Other interview changes are not events. */
 export function jobLastEventAt(job) {
   let latest = null;
   for (const interview of job.interviews || []) {
@@ -98,20 +97,7 @@ export function jobLastEventAt(job) {
       if (at !== null && (latest === null || at > latest)) latest = at;
     }
   }
-  if (latest !== null) return latest;
-  for (const interview of job.interviews || []) {
-    for (const value of [interview.updatedAt, interview.startsAt, interview.date]) {
-      const at = time(value);
-      if (at !== null && (latest === null || at > latest)) latest = at;
-    }
-  }
-  if (latest !== null) return latest;
-  for (const entry of job.statusHistory || []) {
-    if (entry.status !== 'Pending') continue;
-    const at = time(entry.changedAt);
-    if (at !== null && (latest === null || at > latest)) latest = at;
-  }
-  return latest ?? time(job.dateSaved);
+  return latest;
 }
 
 export function daysSinceLastEvent(job, now = new Date()) {
@@ -129,20 +115,23 @@ export function hasUpcomingInterview(job, now = new Date()) {
 }
 
 /**
- * No upcoming meeting and last event is old enough for this job's event count.
+ * No upcoming meeting and the last Add-event is old enough for this job's event count.
  * Interviewing jobs with every meeting removed are Pending immediately.
+ * With meetings but no Add-events yet, stay out of Pending.
  */
 export function isQuietEnoughForPending(job, now = new Date()) {
   if (hasUpcomingInterview(job, now)) return false;
   if (!(job.interviews || []).length) {
     return job.status === 'Interviewing' || job.status === 'Pending';
   }
+  const gap = pendingQuietGapDays(job);
+  if (gap === null) return false;
   const days = daysSinceLastEvent(job, now);
   if (days === null) return false;
-  return days >= pendingQuietGapDays(job);
+  return days >= gap;
 }
 
-/** Upcoming meetings, or still inside the quiet window, belong in Interviewing. */
+/** Upcoming meetings, or not yet quiet on Add-events, belong in Interviewing. */
 export function shouldBeInterviewing(job, now = new Date()) {
   if (hasUpcomingInterview(job, now)) return true;
   if (!(job.interviews || []).length) return false;
