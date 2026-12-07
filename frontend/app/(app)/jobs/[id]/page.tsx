@@ -18,6 +18,7 @@ import { JobContactsPanel } from '@/components/jobs/JobContactsPanel';
 import { JobCompaniesPanel } from '@/components/jobs/JobCompaniesPanel';
 import { EmailTemplatesPanel } from '@/components/jobs/EmailTemplatesPanel';
 import { InterviewTracking } from '@/components/jobs/InterviewTracking';
+import { ClosedReasonModal } from '@/components/jobs/ClosedReasonModal';
 import {
   BriefcaseIcon,
   BuildingIcon,
@@ -67,6 +68,7 @@ export default function JobDetailPage() {
 
   const [job, setJob] = useState<Job | null>(null);
   const [tab, setTab] = useState<TabKey>('info');
+  const [reasonMode, setReasonMode] = useState<'close' | 'edit' | null>(null);
   const [error, setError] = useState('');
   const [description, setDescription] = useState('');
   const [descriptionCopied, setDescriptionCopied] = useState(false);
@@ -97,8 +99,21 @@ export default function JobDetailPage() {
   }
 
   async function changeStatus(status: JobStatus) {
+    if (status === 'Closed' && job?.status !== 'Closed') {
+      setReasonMode('close');
+      return;
+    }
     const response = await api.moveJob(id, { status, order: 0 });
     setJob(response.job);
+  }
+
+  async function saveClosedReason(reason: string) {
+    const response =
+      reasonMode === 'close'
+        ? await api.moveJob(id, { status: 'Closed', order: 0, closedReason: reason })
+        : await api.updateJob(id, { closedReason: reason });
+    setJob(response.job);
+    setReasonMode(null);
   }
 
   async function remove() {
@@ -203,6 +218,28 @@ export default function JobDetailPage() {
       </header>
 
       <StatusStepper status={job.status} onChange={changeStatus} />
+
+      {job.status === 'Closed' ? (
+        <div className="flex items-start justify-between gap-3 rounded-md border border-red-200 bg-red-50 px-4 py-2 text-sm">
+          <p className="whitespace-pre-wrap text-slate-700">
+            <span className="font-medium text-red-700">Closed reason: </span>
+            {job.closedReason || <span className="text-slate-400">Not recorded</span>}
+          </p>
+          <button type="button" className="shrink-0 text-xs font-medium text-red-700 hover:underline" onClick={() => setReasonMode('edit')}>
+            {job.closedReason ? 'Edit' : 'Add reason'}
+          </button>
+        </div>
+      ) : null}
+
+      <ClosedReasonModal
+        open={reasonMode !== null}
+        jobLabel={`${job.companyName} - ${job.title}`}
+        title={reasonMode === 'edit' ? 'Closed reason' : undefined}
+        submitLabel={reasonMode === 'edit' ? 'Save reason' : 'Close job'}
+        initialReason={reasonMode === 'edit' ? job.closedReason ?? '' : ''}
+        onCancel={() => setReasonMode(null)}
+        onSubmit={saveClosedReason}
+      />
 
       <div className="rounded-md border border-slate-200 bg-slate-50 px-4 py-2">
         <div className="flex items-center justify-between text-sm">

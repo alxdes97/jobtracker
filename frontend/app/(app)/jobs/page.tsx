@@ -5,6 +5,7 @@ import { PipelineHeader } from '@/components/jobs/PipelineHeader';
 import { JobBoard } from '@/components/jobs/JobBoard';
 import { JobTable } from '@/components/jobs/JobTable';
 import { AddJobModal } from '@/components/jobs/AddJobModal';
+import { ClosedReasonModal } from '@/components/jobs/ClosedReasonModal';
 import { BoardIcon, DownloadIcon, ListIcon, PlusIcon, SearchIcon } from '@/components/Icons';
 import { api, downloadExport } from '@/lib/api';
 import { jobsForProfile } from '@/lib/resumeProfile';
@@ -19,6 +20,7 @@ export default function JobsPage() {
   const [view, setView] = useState<'board' | 'list'>('board');
   const [statusFilter, setStatusFilter] = useState<JobStatus | null>(null);
   const [modalStatus, setModalStatus] = useState<JobStatus | null>(null);
+  const [closing, setClosing] = useState<{ jobId: string; order: number } | null>(null);
   const [resumes, setResumes] = useState<ResumeFile[]>([]);
   const [profile, setProfile] = useState('');
 
@@ -72,14 +74,19 @@ export default function JobsPage() {
     setProfile('');
   }
 
-  async function handleMove(jobId: string, status: JobStatus, order: number) {
+  async function handleMove(jobId: string, status: JobStatus, order: number, closedReason?: string) {
+    const current = jobs.find((job) => job._id === jobId);
+    if (status === 'Closed' && current?.status !== 'Closed' && !closedReason) {
+      setClosing({ jobId, order });
+      return;
+    }
     const previous = jobs;
     // Optimistic: the card jumps columns immediately, then the server reorders.
     setJobs((current) =>
       current.map((job) => (job._id === jobId ? { ...job, status, order } : job)),
     );
     try {
-      await api.moveJob(jobId, { status, order });
+      await api.moveJob(jobId, { status, order, closedReason });
       await load();
     } catch (moveError) {
       setJobs(previous);
@@ -189,6 +196,21 @@ export default function JobsPage() {
       ) : (
         <JobTable jobs={visibleJobs} onDelete={handleDelete} onRate={handleRate} />
       )}
+
+      <ClosedReasonModal
+        open={closing !== null}
+        jobLabel={(() => {
+          const job = jobs.find((item) => item._id === closing?.jobId);
+          return job ? `${job.companyName} - ${job.title}` : '';
+        })()}
+        onCancel={() => setClosing(null)}
+        onSubmit={async (reason) => {
+          if (!closing) return;
+          const { jobId, order } = closing;
+          setClosing(null);
+          await handleMove(jobId, 'Closed', order, reason);
+        }}
+      />
 
       <AddJobModal
         open={modalStatus !== null}

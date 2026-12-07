@@ -252,6 +252,7 @@ check('moves a job to Closed when its last calendar meeting is removed', async (
   const lastId = second.payload.job.interviews.at(-1)._id;
   const closed = await call('DELETE', `/api/jobs/${id}/interviews/${lastId}`);
   assert.equal(closed.payload.job.status, 'Closed');
+  assert.ok(closed.payload.job.closedReason);
   assert.ok(closed.payload.job.statusHistory.some((event) => event.status === 'Closed'));
   await call('DELETE', `/api/jobs/${id}`);
 });
@@ -352,26 +353,61 @@ check('adds and removes a timed event on a meeting', async () => {
 
   const stale = await call('GET', '/api/autokey/stale-jobs');
   assert.equal(stale.status, 200);
-  assert.equal(stale.payload.days, 7);
   assert.equal(stale.payload.jobs.some((item) => item.jobId === jobId), false);
+  assert.equal(stale.payload.due.some((item) => item.jobId === jobId), false);
+  const ack = await call('POST', '/api/autokey/stale-jobs/ack', { jobIds: [jobId, 'not-an-id'] });
+  assert.equal(ack.status, 200);
+  assert.deepEqual(ack.payload.acknowledged, [jobId]);
+  const badAck = await call('POST', '/api/autokey/stale-jobs/ack', { jobIds: 'x' });
+  assert.equal(badAck.status, 400);
 });
 
-check('lists jobs whose interviews have not changed for a week', async () => {
+check('warns about a quiet job after 1 day, then 3 days later, then every week', async () => {
   const now = new Date('2026-12-04T12:00:00.000Z');
   const daysAgo = (days) => new Date(now.getTime() - days * 24 * 60 * 60 * 1000).toISOString();
+  const job = (id, interviews, status = 'Interviewing') => ({ _id: id, title: id, companyName: 'Co', status, interviews });
+  const activity = daysAgo(20);
   const jobs = [
-    { _id: 'old', title: 'Old', companyName: 'A', status: 'Interviewing', interviews: [{ updatedAt: daysAgo(10) }] },
-    { _id: 'fresh', title: 'Fresh', companyName: 'B', status: 'Interviewing', interviews: [{ updatedAt: daysAgo(10) }, { updatedAt: daysAgo(2) }] },
-    { _id: 'closed', title: 'Closed', companyName: 'C', status: 'Closed', interviews: [{ updatedAt: daysAgo(30) }] },
-    { _id: 'none', title: 'None', companyName: 'D', status: 'Applied', interviews: [] },
-    { _id: 'legacy', title: 'Legacy', companyName: 'E', status: 'Interviewing', interviews: [{ startsAt: daysAgo(20), feedback: [{ createdAt: daysAgo(8) }] }] },
-    { _id: 'edge', title: 'Edge', companyName: 'F', status: 'Interviewing', interviews: [{ updatedAt: daysAgo(6.9) }] },
+    job('new', [{ updatedAt: daysAgo(0.5) }]),
+    job('first', [{ updatedAt: daysAgo(1.2) }]),
+    job('fresh', [{ updatedAt: daysAgo(10) }, { updatedAt: daysAgo(0.2) }]),
+    job('closed', [{ updatedAt: daysAgo(30) }], 'Closed'),
+    job('none', [], 'Applied'),
+    job('legacy', [{ startsAt: daysAgo(20), feedback: [{ createdAt: daysAgo(8) }] }]),
+    job('secondWait', [{ updatedAt: activity }]),
+    job('secondDue', [{ updatedAt: activity }]),
+    job('thirdWait', [{ updatedAt: activity }]),
+    job('thirdDue', [{ updatedAt: activity }]),
+    job('weekly', [{ updatedAt: activity }]),
+    job('changed', [{ updatedAt: daysAgo(2) }]),
   ];
-  const found = staleJobs(jobs, now);
-  assert.deepEqual(found.map((item) => item.jobId), ['old', 'legacy']);
-  assert.equal(found[0].daysSince, 10);
-  assert.equal(found[0].lastModifiedAt, daysAgo(10));
-  assert.equal(found[1].daysSince, 8);
+  const notice = (count, notifiedDaysAgo, activityAt = activity) => ({
+    count,
+    lastNotifiedAt: daysAgo(notifiedDaysAgo),
+    activityAt,
+  });
+  const notices = new Map([
+    ['secondWait', notice(1, 2.9)],
+    ['secondDue', notice(1, 3)],
+    ['thirdWait', notice(2, 6.9)],
+    ['thirdDue', notice(2, 7)],
+    ['weekly', notice(5, 7.1)],
+    ['changed', notice(4, 0.5, daysAgo(15))],
+  ]);
+  const found = staleJobs(jobs, now, notices);
+  const byId = new Map(found.map((item) => [item.jobId, item]));
+  assert.deepEqual(
+    [...byId.keys()].sort(),
+    ['changed', 'first', 'legacy', 'secondDue', 'secondWait', 'thirdDue', 'thirdWait', 'weekly'],
+  );
+  const due = found.filter((item) => item.due).map((item) => item.jobId).sort();
+  assert.deepEqual(due, ['changed', 'first', 'legacy', 'secondDue', 'thirdDue', 'weekly']);
+  assert.equal(byId.get('first').daysSince, 1);
+  assert.equal(byId.get('first').noticesSent, 0);
+  assert.equal(byId.get('legacy').daysSince, 8);
+  assert.equal(byId.get('secondDue').lastModifiedAt, activity);
+  assert.equal(byId.get('secondDue').noticesSent, 1);
+  assert.equal(byId.get('changed').noticesSent, 0);
   assert.equal(interviewLastModified({ date: daysAgo(3) }), new Date(daysAgo(3)).getTime());
 });
 
@@ -634,6 +670,41 @@ check('returns populated contacts after a stage move', async () => {
   assert.equal(payload.job.order, 0, 'the column is renumbered from zero');
 
   await call('PATCH', `/api/jobs/${jobId}/move`, { status: 'Applied', order: 0 });
+});
+
+check('requires a reason before a job can be closed', async () => {
+  const created = await call('POST', '/api/jobs', { title: 'Close Reason', companyName: 'Stride' });
+  const id = created.payload.job._id;
+  const missing = await call('PATCH', `/api/jobs/${id}/move`, { status: 'Closed', order: 0 });
+  assert.equal(missing.status, 400);
+  const blank = await call('PATCH', `/api/jobs/${id}/move`, { status: 'Closed', order: 0, closedReason: '   ' });
+  assert.equal(blank.status, 400);
+  const closed = await call('PATCH', `/api/jobs/${id}/move`, {
+    status: 'Closed',
+    order: 0,
+    closedReason: 'Position was filled internally',
+  });
+  assert.equal(closed.status, 200);
+  assert.equal(closed.payload.job.status, 'Closed');
+  assert.equal(closed.payload.job.closedReason, 'Position was filled internally');
+  assert.equal(closed.payload.job.statusHistory.at(-1).reason, 'Position was filled internally');
+  const cleared = await call('PATCH', `/api/jobs/${id}`, { closedReason: '' });
+  assert.equal(cleared.status, 400);
+  const edited = await call('PATCH', `/api/jobs/${id}`, { closedReason: 'Role was cancelled' });
+  assert.equal(edited.payload.job.closedReason, 'Role was cancelled');
+  await call('DELETE', `/api/jobs/${id}`);
+
+  const noReason = await call('POST', '/api/jobs', { title: 'Closed', companyName: 'Stride', status: 'Closed' });
+  assert.equal(noReason.status, 400);
+  const withReason = await call('POST', '/api/jobs', {
+    title: 'Closed',
+    companyName: 'Stride',
+    status: 'Closed',
+    closedReason: 'Rejected after the final round',
+  });
+  assert.equal(withReason.status, 201);
+  assert.equal(withReason.payload.job.closedReason, 'Rejected after the final round');
+  await call('DELETE', `/api/jobs/${withReason.payload.job._id}`);
 });
 
 check('counts jobs per status', async () => {

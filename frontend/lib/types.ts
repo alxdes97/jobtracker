@@ -172,6 +172,7 @@ export interface Job {
   _id: string;
   title: string;
   companyName: string;
+  closedReason?: string;
   company: string | null;
   location: string;
   url: string;

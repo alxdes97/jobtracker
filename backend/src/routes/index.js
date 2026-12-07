@@ -56,6 +56,7 @@ router.get('/calendar', jobs.listMeetings);
 router.get('/autokey/reminders', autokey.listReminders);
 router.post('/autokey/reminders/ack', autokey.ackReminders);
 router.get('/autokey/stale-jobs', autokey.listStaleJobs);
+router.post('/autokey/stale-jobs/ack', autokey.ackStaleJobs);
 router.get('/autokey/config/export', autokey.exportConfig);
 router.get('/autokey/config', autokey.getConfig);
 router.put('/autokey/config', autokey.saveConfig);

@@ -6,7 +6,8 @@ import { Resume } from '../models/Resume.js';
 import { jobProfileNames } from './jobController.js';
 import { ApiError, asyncHandler } from '../utils/apiError.js';
 import { HORIZON_MS, describeReminder } from '../utils/autokeySchedule.js';
-import { STALE_AFTER_DAYS, staleJobs } from '../utils/staleJobs.js';
+import { jobLastActivity, noticesSent, staleJobs } from '../utils/staleJobs.js';
+import { StaleJobNotice } from '../models/StaleJobNotice.js';
 import { exportAutoKeyConfig, normalizeAutoKeyConfig, publicAutoKeyConfig } from '../utils/autokeyConfig.js';
 
 function upcomingInterviews(jobs, now) {
@@ -56,12 +57,64 @@ export const listReminders = asyncHandler(async (req, res) => {
   });
 });
 
+function quietJobs(userId) {
+  return Job.find({ user: userId, archived: false }).select('title companyName status archived interviews');
+}
+
 export const listStaleJobs = asyncHandler(async (req, res) => {
   const now = new Date();
-  const jobs = await Job.find({ user: req.user._id, archived: false }).select(
-    'title companyName status archived interviews',
+  const [jobs, notices] = await Promise.all([
+    quietJobs(req.user._id),
+    StaleJobNotice.find({ user: req.user._id }),
+  ]);
+  const noticeByJob = new Map(notices.map((notice) => [String(notice.job), notice]));
+  const quiet = staleJobs(jobs, now, noticeByJob);
+  res.json({ now: now.toISOString(), jobs: quiet, due: quiet.filter((item) => item.due) });
+});
+
+export const ackStaleJobs = asyncHandler(async (req, res) => {
+  const ids = req.body?.jobIds;
+  if (!Array.isArray(ids)) throw ApiError.badRequest('jobIds must be a list');
+  const requested = new Set(
+    ids.map((id) => String(id)).filter((id) => mongoose.isValidObjectId(id)).slice(0, 100),
   );
-  res.json({ now: now.toISOString(), days: STALE_AFTER_DAYS, jobs: staleJobs(jobs, now) });
+  if (!requested.size) {
+    res.json({ acknowledged: [] });
+    return;
+  }
+
+  const [jobs, notices] = await Promise.all([
+    quietJobs(req.user._id),
+    StaleJobNotice.find({ user: req.user._id }),
+  ]);
+  const noticeByJob = new Map(notices.map((notice) => [String(notice.job), notice]));
+  const now = new Date();
+  const acknowledged = [];
+  await Promise.all(
+    jobs
+      .filter((job) => requested.has(String(job._id)))
+      .map(async (job) => {
+        const activity = jobLastActivity(job);
+        if (activity === null) return;
+        const id = String(job._id);
+        const sent = noticesSent(noticeByJob.get(id), activity);
+        await StaleJobNotice.updateOne(
+          { user: req.user._id, job: id },
+          {
+            $set: {
+              user: req.user._id,
+              job: id,
+              count: sent + 1,
+              lastNotifiedAt: now,
+              activityAt: new Date(activity),
+            },
+          },
+          { upsert: true },
+        );
+        acknowledged.push(id);
+      }),
+  );
+  res.json({ acknowledged });
 });
 
 export const ackReminders = asyncHandler(async (req, res) => {

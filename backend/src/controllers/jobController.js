@@ -48,7 +48,19 @@ const EDITABLE_FIELDS = [
   'followUp',
   'notes',
   'archived',
+  'closedReason',
 ];
+
+const CLOSED_REASON_LIMIT = 2000;
+const AUTO_CLOSED_REASON = 'All meetings were removed from the calendar';
+
+/** The reason a job is being closed. A job cannot move to Closed without one. */
+function requireClosedReason(value) {
+  const reason = String(value ?? '').trim();
+  if (!reason) throw ApiError.badRequest('Enter the reason this job was closed');
+  if (reason.length > CLOSED_REASON_LIMIT) throw ApiError.badRequest('The closed reason is too long');
+  return reason;
+}
 
 const DATE_FIELDS = new Set(['dateSaved', 'dateApplied', 'deadline', 'followUp']);
 const NUMBER_FIELDS = new Set(['salaryMin', 'salaryMax', 'excitement']);
@@ -158,7 +170,8 @@ async function closeIfOffCalendar(job) {
     .select('order');
   job.status = 'Closed';
   job.order = (last?.order ?? -1) + 1;
-  job.statusHistory.push({ status: 'Closed', changedAt: new Date() });
+  job.closedReason = AUTO_CLOSED_REASON;
+  job.statusHistory.push({ status: 'Closed', changedAt: new Date(), reason: AUTO_CLOSED_REASON });
   if (!job.checklist.some((item) => item.stage === 'Closed')) {
     job.checklist.push(...guidanceFor('Closed'));
   }
@@ -499,6 +512,7 @@ export const createJob = asyncHandler(async (req, res) => {
   if (status && !JOB_STATUSES.includes(status)) throw ApiError.badRequest('Unknown status');
 
   const jobStatus = status || 'Bookmarked';
+  const closedReason = jobStatus === 'Closed' ? requireClosedReason(req.body.closedReason) : '';
   const last = await Job.findOne({ user: req.user._id, status: jobStatus })
     .sort({ order: -1 })
     .select('order');
@@ -511,6 +525,8 @@ export const createJob = asyncHandler(async (req, res) => {
     title,
     companyName,
     status: jobStatus,
+    closedReason,
+    statusHistory: [{ status: jobStatus, changedAt: new Date(), reason: closedReason }],
     user: req.user._id,
     company: await linkCompany(req.user._id, companyName),
     order: (last?.order ?? -1) + 1,
@@ -528,6 +544,12 @@ export const updateJob = asyncHandler(async (req, res) => {
   if (!job) throw ApiError.notFound('Job not found');
 
   const update = pickEditable(req.body);
+  if ('closedReason' in update) {
+    update.closedReason =
+      job.status === 'Closed'
+        ? requireClosedReason(update.closedReason)
+        : String(update.closedReason ?? '').trim().slice(0, CLOSED_REASON_LIMIT);
+  }
   Object.assign(job, update);
   if ('companyName' in update) {
     job.company = await linkCompany(req.user._id, update.companyName);
@@ -546,10 +568,13 @@ export const moveJob = asyncHandler(async (req, res) => {
 
   const previousStatus = job.status;
   const targetOrder = Number.isFinite(Number(order)) ? Number(order) : 0;
+  const closing = status === 'Closed' && previousStatus !== 'Closed';
+  const closedReason = closing ? requireClosedReason(req.body.closedReason) : '';
 
   job.status = status;
+  if (closing) job.closedReason = closedReason;
   if (previousStatus !== status) {
-    job.statusHistory.push({ status, changedAt: new Date() });
+    job.statusHistory.push({ status, changedAt: new Date(), reason: closedReason });
     if (status === 'Applied' && !job.dateApplied) job.dateApplied = new Date();
 
     const hasStageItems = job.checklist.some((item) => item.stage === status);

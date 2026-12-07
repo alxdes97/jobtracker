@@ -99,7 +99,7 @@ export const api = {
     request<{ job: Job }>('/jobs', { method: 'POST', body: body(data) }),
   updateJob: (id: string, data: Partial<Job>) =>
     request<{ job: Job }>(`/jobs/${id}`, { method: 'PATCH', body: body(data) }),
-  moveJob: (id: string, data: { status: JobStatus; order: number }) =>
+  moveJob: (id: string, data: { status: JobStatus; order: number; closedReason?: string }) =>
     request<{ job: Job }>(`/jobs/${id}/move`, { method: 'PATCH', body: body(data) }),
   deleteJob: (id: string) => request<void>(`/jobs/${id}`, { method: 'DELETE' }),
 

@@ -130,6 +130,7 @@ const statusEventSchema = new mongoose.Schema(
   {
     status: { type: String, enum: JOB_STATUSES, required: true },
     changedAt: { type: Date, default: Date.now },
+    reason: { type: String, trim: true, default: '' },
   },
   { _id: false },
 );
@@ -144,6 +145,8 @@ const jobSchema = new mongoose.Schema(
     url: { type: String, trim: true, default: '' },
     description: { type: String, default: '' },
     status: { type: String, enum: JOB_STATUSES, default: 'Bookmarked', index: true },
+    /** Why the job was closed. Required whenever a job moves to Closed. */
+    closedReason: { type: String, trim: true, default: '' },
     /** Manual ordering inside a kanban column. */
     order: { type: Number, default: 0 },
     salaryMin: { type: Number, default: null },

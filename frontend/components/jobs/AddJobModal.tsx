@@ -28,6 +28,7 @@ const emptyForm = {
 export function AddJobModal({ open, onClose, onCreated, defaultStatus = 'Bookmarked' }: AddJobModalProps) {
   const [form, setForm] = useState(emptyForm);
   const [status, setStatus] = useState<JobStatus>(defaultStatus);
+  const [closedReason, setClosedReason] = useState('');
   const [resumes, setResumes] = useState<ResumeFile[]>([]);
   const [profile, setProfile] = useState('');
   const [error, setError] = useState('');
@@ -44,6 +45,7 @@ export function AddJobModal({ open, onClose, onCreated, defaultStatus = 'Bookmar
     if (!open) return;
     setForm(emptyForm);
     setStatus(defaultStatus);
+    setClosedReason('');
     setError('');
     const saved = window.localStorage.getItem('job-tracker-profile') || '';
     api
@@ -70,11 +72,16 @@ export function AddJobModal({ open, onClose, onCreated, defaultStatus = 'Bookmar
   async function handleSubmit(event: React.FormEvent) {
     event.preventDefault();
     setError('');
+    if (status === 'Closed' && !closedReason.trim()) {
+      setError('Enter the reason this job was closed.');
+      return;
+    }
     setSaving(true);
     try {
       const response = await api.createJob({
         ...form,
         status,
+        ...(status === 'Closed' ? { closedReason: closedReason.trim() } : {}),
         salaryMin: form.salaryMin ? Number(form.salaryMin) : null,
         salaryMax: form.salaryMax ? Number(form.salaryMax) : null,
         deadline: form.deadline || null,
@@ -207,6 +214,21 @@ export function AddJobModal({ open, onClose, onCreated, defaultStatus = 'Bookmar
               ))}
             </select>
           </div>
+          {status === 'Closed' ? (
+            <div className="sm:col-span-3">
+              <label className="label" htmlFor="job-closed-reason">
+                Reason for closing
+              </label>
+              <textarea
+                id="job-closed-reason"
+                className="input min-h-[72px]"
+                placeholder="For example: rejected after the final round, position filled, I withdrew"
+                value={closedReason}
+                onChange={(event) => setClosedReason(event.target.value)}
+                required
+              />
+            </div>
+          ) : null}
           <div>
             <label className="label" htmlFor="job-salary-min">
               Min Salary
