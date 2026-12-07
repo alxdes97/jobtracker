@@ -5,7 +5,16 @@
 import assert from 'node:assert/strict';
 import { createApp } from '../app.js';
 import { connectDatabase, disconnectDatabase } from '../config/db.js';
-import { eventStepLabel, interviewLastModified, jobRecentEvents, lastInterviewAt, staleJobs } from '../utils/staleJobs.js';
+import {
+  eventStepLabel,
+  interviewLastModified,
+  isQuietEnoughForPending,
+  jobRecentEvents,
+  lastInterviewAt,
+  pendingQuietGapDays,
+  shouldBeInterviewing,
+  staleJobs,
+} from '../utils/staleJobs.js';
 
 let token = '';
 let baseUrl = '';
@@ -229,7 +238,49 @@ check('saves a meeting onto the job and the calendar', async () => {
   assert.deepEqual(meeting.profiles, []);
 });
 
-check('moves a job to Pending when no upcoming meetings remain', async () => {
+check('Pending quiet gaps are 1 day, 3 days, then 1 week by event count', () => {
+  const now = new Date('2026-12-07T12:00:00.000Z');
+  const daysAgo = (days) => new Date(now.getTime() - days * 24 * 60 * 60 * 1000).toISOString();
+  const job = (events, startsAt) => ({
+    status: 'Interviewing',
+    interviews: [{ startsAt, events: events.map((createdAt, index) => ({ text: `e${index}`, createdAt })) }],
+  });
+
+  assert.equal(pendingQuietGapDays(job([], daysAgo(2))), 1);
+  assert.equal(pendingQuietGapDays(job([daysAgo(5)], daysAgo(5))), 1);
+  assert.equal(pendingQuietGapDays(job([daysAgo(10), daysAgo(5)], daysAgo(5))), 3);
+  assert.equal(pendingQuietGapDays(job([daysAgo(20), daysAgo(10), daysAgo(5)], daysAgo(5))), 7);
+
+  const recentOne = job([daysAgo(0.2)], daysAgo(2));
+  assert.equal(shouldBeInterviewing(recentOne, now), true);
+  assert.equal(isQuietEnoughForPending(recentOne, now), false);
+
+  const quietOne = job([daysAgo(2)], daysAgo(2));
+  assert.equal(isQuietEnoughForPending(quietOne, now), true);
+  assert.equal(shouldBeInterviewing(quietOne, now), false);
+
+  const recentTwo = job([daysAgo(10), daysAgo(2)], daysAgo(2));
+  assert.equal(isQuietEnoughForPending(recentTwo, now), false);
+  assert.equal(shouldBeInterviewing(recentTwo, now), true);
+
+  const quietTwo = job([daysAgo(10), daysAgo(4)], daysAgo(4));
+  assert.equal(isQuietEnoughForPending(quietTwo, now), true);
+
+  const recentThree = job([daysAgo(20), daysAgo(15), daysAgo(5)], daysAgo(5));
+  assert.equal(isQuietEnoughForPending(recentThree, now), false);
+
+  const quietThree = job([daysAgo(20), daysAgo(15), daysAgo(8)], daysAgo(8));
+  assert.equal(isQuietEnoughForPending(quietThree, now), true);
+
+  const upcoming = {
+    status: 'Interviewing',
+    interviews: [{ startsAt: daysAgo(-2), events: [{ text: 'old', createdAt: daysAgo(8) }] }],
+  };
+  assert.equal(shouldBeInterviewing(upcoming, now), true);
+  assert.equal(isQuietEnoughForPending(upcoming, now), false);
+});
+
+check('moves a job to Pending when every meeting is removed, keeps Interviewing after a fresh event', async () => {
   const created = await call('POST', '/api/jobs', {
     title: 'Calendar Pending',
     companyName: 'Stride',
@@ -259,40 +310,38 @@ check('moves a job to Pending when no upcoming meetings remain', async () => {
   assert.equal(pending.payload.job.closedReason || '', '');
   assert.ok(pending.payload.job.statusHistory.some((event) => event.status === 'Pending'));
   assert.ok(pending.payload.job.checklist.some((item) => item.stage === 'Pending'));
-  // Still inside the quiet-notice window, so the Pending board hides the age label.
-  assert.equal(pending.payload.job.daysSinceLastEvent, null);
 
-  const pastOnly = await call('POST', '/api/jobs', {
-    title: 'Past Interviews Only',
+  const recent = await call('POST', '/api/jobs', {
+    title: 'Recent Event Stays Interviewing',
     companyName: 'Lagoon',
   });
-  const pastId = pastOnly.payload.job._id;
-  const futureMeeting = await call('POST', `/api/jobs/${pastId}/meetings`, {
-    ...slot(4),
+  const recentId = recent.payload.job._id;
+  const recentMeeting = await call('POST', `/api/jobs/${recentId}/meetings`, {
+    ...slot(3),
     interviewer: 'Casey',
   });
-  assert.equal(futureMeeting.payload.job.status, 'Interviewing');
-  const pastInterviewId = futureMeeting.payload.job.interviews.at(-1)._id;
+  assert.equal(recentMeeting.payload.job.status, 'Interviewing');
+  const recentInterviewId = recentMeeting.payload.job.interviews.at(-1)._id;
   const pastStart = new Date(Date.now() - 2 * 24 * 60 * 60 * 1000);
   const pastEnd = new Date(pastStart.getTime() + 60 * 60 * 1000);
-  const aged = await call('PATCH', `/api/jobs/${pastId}/interviews/${pastInterviewId}`, {
+  await call('PATCH', `/api/jobs/${recentId}/interviews/${recentInterviewId}`, {
     startsAt: pastStart.toISOString(),
     endsAt: pastEnd.toISOString(),
   });
-  assert.equal(aged.payload.job.status, 'Pending');
-  // Updating the meeting stamps updatedAt as now, so the age label stays hidden.
-  assert.equal(aged.payload.job.daysSinceLastEvent, null);
+  const noted = await call('POST', `/api/jobs/${recentId}/interviews/${recentInterviewId}/events`, {
+    text: 'Followed up after the cancelled coding interview',
+  });
+  assert.equal(noted.payload.job.status, 'Interviewing');
+
   const listed = await call('GET', '/api/jobs');
   const card = listed.payload.jobs.find((job) => job._id === id);
-  const pastCard = listed.payload.jobs.find((job) => job._id === pastId);
+  const recentCard = listed.payload.jobs.find((job) => job._id === recentId);
   assert.ok(card);
   assert.equal(card.status, 'Pending');
-  assert.equal(card.daysSinceLastEvent, null);
-  assert.ok(pastCard);
-  assert.equal(pastCard.status, 'Pending');
-  assert.equal(pastCard.daysSinceLastEvent, null);
+  assert.ok(recentCard);
+  assert.equal(recentCard.status, 'Interviewing');
   await call('DELETE', `/api/jobs/${id}`);
-  await call('DELETE', `/api/jobs/${pastId}`);
+  await call('DELETE', `/api/jobs/${recentId}`);
 });
 
 check('requires sign-in before AutoKey can read reminders', async () => {

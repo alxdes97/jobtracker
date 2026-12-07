@@ -7,7 +7,11 @@ import { ApiError, asyncHandler } from '../utils/apiError.js';
 import { GUIDANCE_CHECKLIST, INTERVIEW_FORMATS, INTERVIEW_TYPES, JOB_STATUSES } from '../constants.js';
 import { extractKeywords } from '../utils/keywords.js';
 import { toCsv } from '../utils/csv.js';
-import { FIRST_NOTICE_DAYS } from '../utils/staleJobs.js';
+import {
+  daysSinceLastEvent,
+  isQuietEnoughForPending,
+  shouldBeInterviewing,
+} from '../utils/staleJobs.js';
 import {
   createUpload,
   displayName,
@@ -54,7 +58,7 @@ const EDITABLE_FIELDS = [
 
 const CLOSED_REASON_LIMIT = 2000;
 const AUTO_CLOSED_REASON = 'All meetings were removed from the calendar';
-const AUTO_PENDING_REASON = 'No upcoming interview meetings';
+const AUTO_PENDING_REASON = 'Quiet since the last interview event';
 
 /** The reason a job is being closed. A job cannot move to Closed without one. */
 function requireClosedReason(value) {
@@ -140,22 +144,17 @@ function applyInterviewKinds(job) {
   return changed;
 }
 
-function interviewStartMs(interview) {
-  return eventTime(interview?.startsAt) ?? eventTime(interview?.date);
+function canAutoMoveInterviewPipeline(job) {
+  return (
+    !job.archived &&
+    (job.status === 'Interviewing' || BEFORE_INTERVIEWING.has(job.status))
+  );
 }
 
-/** True when at least one interview is scheduled after now. */
-function hasUpcomingInterview(job, now = new Date()) {
-  const nowMs = now.getTime();
-  return (job.interviews || []).some((interview) => {
-    const start = interviewStartMs(interview);
-    return start !== null && start > nowMs;
-  });
-}
-
-/** Upcoming meetings put a job in Interviewing, unless it is already further along. */
+/** Move into Interviewing when meetings are upcoming or the quiet Pending gap is not met yet. */
 async function advanceToInterviewing(job) {
-  if (job.archived || !BEFORE_INTERVIEWING.has(job.status) || !hasUpcomingInterview(job)) return false;
+  if (!canAutoMoveInterviewPipeline(job) || job.status === 'Interviewing') return false;
+  if (!shouldBeInterviewing(job)) return false;
   const previousStatus = job.status;
   const last = await Job.findOne({ user: job.user, status: 'Interviewing', _id: { $ne: job._id } })
     .sort({ order: -1 })
@@ -171,10 +170,10 @@ async function advanceToInterviewing(job) {
   return true;
 }
 
-/** Interviewing jobs with no future meetings move to Pending (between Interviewing and Negotiating). */
-async function parkIfNoUpcoming(job) {
-  if (job.status !== 'Interviewing') return false;
-  if (hasUpcomingInterview(job)) return false;
+/** Park in Pending once the event-count quiet gap has passed and nothing is upcoming. */
+async function parkIfQuietPending(job) {
+  if (!canAutoMoveInterviewPipeline(job) || job.status === 'Pending') return false;
+  if (!isQuietEnoughForPending(job)) return false;
   const previousStatus = job.status;
   const last = await Job.findOne({ user: job.user, status: 'Pending', _id: { $ne: job._id } })
     .sort({ order: -1 })
@@ -193,7 +192,7 @@ async function parkIfNoUpcoming(job) {
 
 async function syncInterviewPipeline(job) {
   if (await advanceToInterviewing(job)) return true;
-  if (await parkIfNoUpcoming(job)) return true;
+  if (await parkIfQuietPending(job)) return true;
   return false;
 }
 
@@ -250,37 +249,6 @@ function standardHiringProcess() {
   return STANDARD_HIRING_STEPS.map((name) => ({ name, date: null, done: false }));
 }
 
-function eventTime(value) {
-  if (!value) return null;
-  const parsed = new Date(value).getTime();
-  return Number.isNaN(parsed) ? null : parsed;
-}
-
-/** Newest timed interview event, then other interview activity, then when the job became Pending. */
-function lastEventCreatedAt(job) {
-  let latest = null;
-  for (const interview of job.interviews || []) {
-    for (const event of interview.events || []) {
-      const created = eventTime(event.createdAt);
-      if (created !== null && (latest === null || created > latest)) latest = created;
-    }
-  }
-  if (latest !== null) return latest;
-  for (const interview of job.interviews || []) {
-    for (const value of [interview.updatedAt, interview.startsAt, interview.date]) {
-      const created = eventTime(value);
-      if (created !== null && (latest === null || created > latest)) latest = created;
-    }
-  }
-  if (latest !== null) return latest;
-  for (const entry of job.statusHistory || []) {
-    if (entry.status !== 'Pending') continue;
-    const created = eventTime(entry.changedAt);
-    if (created !== null && (latest === null || created > latest)) latest = created;
-  }
-  return latest ?? eventTime(job.dateSaved);
-}
-
 function withDerived(jobDoc, options = {}) {
   const job = jobDoc.toJSON ? jobDoc.toJSON() : jobDoc;
   const stageItems = (job.checklist || []).filter((item) => item.stage === job.status);
@@ -300,13 +268,7 @@ function withDerived(jobDoc, options = {}) {
     },
   };
   if (job.status === 'Pending') {
-    const lastEvent = lastEventCreatedAt(job);
-    const days =
-      lastEvent === null
-        ? null
-        : Math.max(0, Math.floor((Date.now() - lastEvent) / (24 * 60 * 60 * 1000)));
-    // Hide while still inside the quiet-notice window (first notice after 1 quiet day).
-    derived.daysSinceLastEvent = days !== null && days >= FIRST_NOTICE_DAYS ? days : null;
+    derived.daysSinceLastEvent = daysSinceLastEvent(job);
   }
   return derived;
 }
@@ -540,8 +502,12 @@ export const listJobs = asyncHandler(async (req, res) => {
   const staleIds = jobs
     .filter((job) => {
       const interviews = job.interviews || [];
-      const needsAdvance = !job.archived && BEFORE_INTERVIEWING.has(job.status) && hasUpcomingInterview(job);
-      const needsPark = !job.archived && job.status === 'Interviewing' && !hasUpcomingInterview(job);
+      const needsAdvance =
+        canAutoMoveInterviewPipeline(job) &&
+        job.status !== 'Interviewing' &&
+        shouldBeInterviewing(job);
+      const needsPark =
+        canAutoMoveInterviewPipeline(job) && job.status !== 'Pending' && isQuietEnoughForPending(job);
       return needsAdvance || needsPark || interviewNeedsKind(interviews);
     })
     .map((job) => job._id);
@@ -1151,7 +1117,7 @@ export const addInterviewEvent = asyncHandler(async (req, res) => {
   if (!interview.events) interview.events = [];
   interview.events.push({ text, createdAt: now });
   interview.updatedAt = now;
-  await job.save();
+  if (!(await syncInterviewPipeline(job))) await job.save();
   res.status(201).json({ job: withDerived(job) });
 });
 
@@ -1167,7 +1133,7 @@ export const deleteInterviewEvent = asyncHandler(async (req, res) => {
 
   item.deleteOne();
   interview.updatedAt = new Date();
-  await job.save();
+  if (!(await syncInterviewPipeline(job))) await job.save();
   res.json({ job: withDerived(job) });
 });
 

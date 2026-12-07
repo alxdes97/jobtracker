@@ -68,6 +68,87 @@ export function lastInterviewAt(job) {
   return latest;
 }
 
+export function interviewEventCount(job) {
+  let count = 0;
+  for (const interview of job.interviews || []) {
+    count += (interview.events || []).length;
+  }
+  return count;
+}
+
+/**
+ * Quiet days before Pending: 1st event → 1 day, 2nd → 3 days, 3rd+ → 1 week.
+ * Jobs with no timed events use the 1-day gap.
+ */
+export function pendingQuietGapDays(job) {
+  const count = interviewEventCount(job);
+  if (count >= 3) return LATER_NOTICE_DAYS;
+  if (count === 2) return SECOND_NOTICE_DAYS;
+  return FIRST_NOTICE_DAYS;
+}
+
+/**
+ * Newest timed interview event, then other interview timestamps, then Pending history / dateSaved.
+ */
+export function jobLastEventAt(job) {
+  let latest = null;
+  for (const interview of job.interviews || []) {
+    for (const event of interview.events || []) {
+      const at = time(event.createdAt);
+      if (at !== null && (latest === null || at > latest)) latest = at;
+    }
+  }
+  if (latest !== null) return latest;
+  for (const interview of job.interviews || []) {
+    for (const value of [interview.updatedAt, interview.startsAt, interview.date]) {
+      const at = time(value);
+      if (at !== null && (latest === null || at > latest)) latest = at;
+    }
+  }
+  if (latest !== null) return latest;
+  for (const entry of job.statusHistory || []) {
+    if (entry.status !== 'Pending') continue;
+    const at = time(entry.changedAt);
+    if (at !== null && (latest === null || at > latest)) latest = at;
+  }
+  return latest ?? time(job.dateSaved);
+}
+
+export function daysSinceLastEvent(job, now = new Date()) {
+  const last = jobLastEventAt(job);
+  if (last === null) return null;
+  return Math.max(0, Math.floor((now.getTime() - last) / DAY_MS));
+}
+
+export function hasUpcomingInterview(job, now = new Date()) {
+  const nowMs = now.getTime();
+  return (job.interviews || []).some((interview) => {
+    const start = time(interview.startsAt) ?? time(interview.date);
+    return start !== null && start > nowMs;
+  });
+}
+
+/**
+ * No upcoming meeting and last event is old enough for this job's event count.
+ * Interviewing jobs with every meeting removed are Pending immediately.
+ */
+export function isQuietEnoughForPending(job, now = new Date()) {
+  if (hasUpcomingInterview(job, now)) return false;
+  if (!(job.interviews || []).length) {
+    return job.status === 'Interviewing' || job.status === 'Pending';
+  }
+  const days = daysSinceLastEvent(job, now);
+  if (days === null) return false;
+  return days >= pendingQuietGapDays(job);
+}
+
+/** Upcoming meetings, or still inside the quiet window, belong in Interviewing. */
+export function shouldBeInterviewing(job, now = new Date()) {
+  if (hasUpcomingInterview(job, now)) return true;
+  if (!(job.interviews || []).length) return false;
+  return !isQuietEnoughForPending(job, now);
+}
+
 /**
  * When an interview last changed. Interviews saved before `updatedAt` existed
  * fall back to their newest note, event or file, then to the meeting time.

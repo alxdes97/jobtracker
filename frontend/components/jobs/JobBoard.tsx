@@ -292,11 +292,11 @@ export function JobBoard({ jobs, onMove, onAdd }: JobBoardProps) {
                     <div className="mt-2 flex items-center justify-between gap-2 px-3 pb-3">
                       <StarRating value={job.excitement} />
                       <div className="text-right text-[11px] text-slate-400">
-                        {job.status === 'Pending' &&
-                        job.daysSinceLastEvent != null &&
-                        job.daysSinceLastEvent >= 1 ? (
+                        {job.status === 'Pending' && job.daysSinceLastEvent != null ? (
                           <p className="font-medium text-slate-600">
-                            {`${job.daysSinceLastEvent} day${job.daysSinceLastEvent === 1 ? '' : 's'} since last event`}
+                            {job.daysSinceLastEvent === 0
+                              ? 'Last event today'
+                              : `${job.daysSinceLastEvent} day${job.daysSinceLastEvent === 1 ? '' : 's'} since last event`}
                           </p>
                         ) : null}
                         <p>{formatDate(job.dateSaved)}</p>
