@@ -3,8 +3,8 @@ export const JOB_STATUSES = [
   'Applying',
   'Applied',
   'Interviewing',
-  'Negotiating',
   'Pending',
+  'Negotiating',
   'Offer Accepted',
   'Closed',
 ] as const;
@@ -111,6 +111,7 @@ export interface Interview {
   interviewers: Interviewer[];
   conversation: ConversationEntry[];
   feedback: FeedbackNote[];
+  aiFeedback?: FeedbackNote[];
   attachments: InterviewAttachment[];
   practiceSessions: PracticeSession[];
 }

@@ -214,6 +214,15 @@ export const api = {
     request<{ job: Job }>(`/jobs/${id}/interviews/${interviewId}/feedback/${feedbackId}`, {
       method: 'DELETE',
     }),
+  addAiFeedback: (id: string, interviewId: string, bodyText: string) =>
+    request<{ job: Job }>(`/jobs/${id}/interviews/${interviewId}/ai-feedback`, {
+      method: 'POST',
+      body: body({ body: bodyText }),
+    }),
+  deleteAiFeedback: (id: string, interviewId: string, feedbackId: string) =>
+    request<{ job: Job }>(`/jobs/${id}/interviews/${interviewId}/ai-feedback/${feedbackId}`, {
+      method: 'DELETE',
+    }),
   addPracticeSession: (id: string, interviewId: string, notes: string) =>
     request<{ job: Job }>(`/jobs/${id}/interviews/${interviewId}/practice`, {
       method: 'POST',

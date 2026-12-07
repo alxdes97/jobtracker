@@ -31,6 +31,8 @@ interface InterviewTrackingProps {
   onDeleteConversation: (interviewId: string, entryId: string) => Promise<void>;
   onAddFeedback: (interviewId: string, body: string) => Promise<void>;
   onDeleteFeedback: (interviewId: string, feedbackId: string) => Promise<void>;
+  onAddAiFeedback: (interviewId: string, body: string) => Promise<void>;
+  onDeleteAiFeedback: (interviewId: string, feedbackId: string) => Promise<void>;
   onAddEvent: (interviewId: string, text: string) => Promise<void>;
   onDeleteEvent: (interviewId: string, eventId: string) => Promise<void>;
   onAddAttachment: (interviewId: string, file: File) => Promise<void>;
@@ -62,6 +64,8 @@ export function InterviewTracking({
   onDeleteConversation,
   onAddFeedback,
   onDeleteFeedback,
+  onAddAiFeedback,
+  onDeleteAiFeedback,
   onAddEvent,
   onDeleteEvent,
   onAddAttachment,
@@ -81,6 +85,8 @@ export function InterviewTracking({
   const [copied, setCopied] = useState(false);
   const [feedbackOpen, setFeedbackOpen] = useState(false);
   const [feedbackBody, setFeedbackBody] = useState('');
+  const [aiFeedbackOpen, setAiFeedbackOpen] = useState(false);
+  const [aiFeedbackBody, setAiFeedbackBody] = useState('');
   const [eventOpen, setEventOpen] = useState(false);
   const [eventText, setEventText] = useState('');
   const [practiceOpen, setPracticeOpen] = useState(false);
@@ -183,6 +189,19 @@ export function InterviewTracking({
       await onAddFeedback(selected._id, feedbackBody.trim());
       setFeedbackBody('');
       setFeedbackOpen(false);
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function handleAddAiFeedback(event: React.FormEvent) {
+    event.preventDefault();
+    if (!selected || !aiFeedbackBody.trim()) return;
+    setBusy(true);
+    try {
+      await onAddAiFeedback(selected._id, aiFeedbackBody.trim());
+      setAiFeedbackBody('');
+      setAiFeedbackOpen(false);
     } finally {
       setBusy(false);
     }
@@ -574,6 +593,57 @@ export function InterviewTracking({
                   >
                     <PlusIcon className="h-4 w-4" />
                     Add feedback
+                  </button>
+                )}
+              </div>
+
+              <div className="mt-5">
+                <h4 className="text-sm font-semibold text-slate-800">AI Feedback</h4>
+                {(selected.aiFeedback ?? []).length > 0 ? (
+                  <ul className="mt-2 space-y-1">
+                    {(selected.aiFeedback ?? []).map((note) => (
+                      <li
+                        key={note._id}
+                        className="flex items-start justify-between gap-2 rounded border border-slate-200 px-3 py-2 text-sm"
+                      >
+                        <div>
+                          <p className="text-xs text-slate-400">{formatDate(note.createdAt)}</p>
+                          <p className="mt-0.5 whitespace-pre-wrap text-slate-700">{note.body}</p>
+                        </div>
+                        <button
+                          type="button"
+                          className="text-slate-400 hover:text-red-600"
+                          aria-label="Remove AI feedback"
+                          onClick={() => onDeleteAiFeedback(selected._id, note._id)}
+                        >
+                          <TrashIcon />
+                        </button>
+                      </li>
+                    ))}
+                  </ul>
+                ) : null}
+
+                {aiFeedbackOpen ? (
+                  <form onSubmit={handleAddAiFeedback} className="mt-3 space-y-2">
+                    <textarea
+                      className="input min-h-[80px]"
+                      placeholder="Paste or write AI-generated interview feedback"
+                      value={aiFeedbackBody}
+                      onChange={(event) => setAiFeedbackBody(event.target.value)}
+                      required
+                    />
+                    <button type="submit" className="btn-primary" disabled={busy || !aiFeedbackBody.trim()}>
+                      Add
+                    </button>
+                  </form>
+                ) : (
+                  <button
+                    type="button"
+                    className="mt-2 flex items-center gap-1 text-sm font-medium text-amber-700 hover:text-amber-800"
+                    onClick={() => setAiFeedbackOpen(true)}
+                  >
+                    <PlusIcon className="h-4 w-4" />
+                    Add AI feedback
                   </button>
                 )}
               </div>

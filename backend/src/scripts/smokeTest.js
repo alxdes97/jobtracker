@@ -203,10 +203,11 @@ check('keeps a hiring process of dated steps', async () => {
 });
 
 check('saves a meeting onto the job and the calendar', async () => {
+  const startsAt = new Date(Date.now() + 3 * 24 * 60 * 60 * 1000);
+  const endsAt = new Date(startsAt.getTime() + 60 * 60 * 1000);
   const created = await call('POST', `/api/jobs/${jobId}/meetings`, {
-    startsAt: '2026-11-18T18:00:00.000Z',
-    endsAt: '2026-11-18T19:00:00.000Z',
-    date: '2026-11-18',
+    startsAt: startsAt.toISOString(),
+    endsAt: endsAt.toISOString(),
     interviewer: 'Avery Chen',
     conversation: [{ speaker: 'Me', message: 'Walked through the design.' }],
     feedback: 'Strong systems answers.',
@@ -228,21 +229,24 @@ check('saves a meeting onto the job and the calendar', async () => {
   assert.deepEqual(meeting.profiles, []);
 });
 
-check('moves a job to Pending when its last calendar meeting is removed', async () => {
+check('moves a job to Pending when no upcoming meetings remain', async () => {
   const created = await call('POST', '/api/jobs', {
     title: 'Calendar Pending',
     companyName: 'Stride',
   });
   assert.equal(created.status, 201);
   const id = created.payload.job._id;
+  const slot = (daysAhead) => {
+    const startsAt = new Date(Date.now() + daysAhead * 24 * 60 * 60 * 1000);
+    const endsAt = new Date(startsAt.getTime() + 60 * 60 * 1000);
+    return { startsAt: startsAt.toISOString(), endsAt: endsAt.toISOString() };
+  };
   const first = await call('POST', `/api/jobs/${id}/meetings`, {
-    startsAt: '2026-12-01T23:00:00.000Z',
-    endsAt: '2026-12-02T00:30:00.000Z',
+    ...slot(2),
     interviewer: 'Alex',
   });
   const second = await call('POST', `/api/jobs/${id}/meetings`, {
-    startsAt: '2026-12-03T16:00:00.000Z',
-    endsAt: '2026-12-03T17:00:00.000Z',
+    ...slot(5),
     interviewer: 'Blake',
   });
   assert.equal(second.payload.job.status, 'Interviewing');
@@ -257,12 +261,35 @@ check('moves a job to Pending when its last calendar meeting is removed', async 
   assert.ok(pending.payload.job.checklist.some((item) => item.stage === 'Pending'));
   assert.equal(typeof pending.payload.job.daysSinceLastEvent, 'number');
   assert.ok(pending.payload.job.daysSinceLastEvent >= 0);
+
+  const pastOnly = await call('POST', '/api/jobs', {
+    title: 'Past Interviews Only',
+    companyName: 'Lagoon',
+  });
+  const pastId = pastOnly.payload.job._id;
+  const futureMeeting = await call('POST', `/api/jobs/${pastId}/meetings`, {
+    ...slot(4),
+    interviewer: 'Casey',
+  });
+  assert.equal(futureMeeting.payload.job.status, 'Interviewing');
+  const pastInterviewId = futureMeeting.payload.job.interviews.at(-1)._id;
+  const pastStart = new Date(Date.now() - 2 * 24 * 60 * 60 * 1000);
+  const pastEnd = new Date(pastStart.getTime() + 60 * 60 * 1000);
+  const aged = await call('PATCH', `/api/jobs/${pastId}/interviews/${pastInterviewId}`, {
+    startsAt: pastStart.toISOString(),
+    endsAt: pastEnd.toISOString(),
+  });
+  assert.equal(aged.payload.job.status, 'Pending');
   const listed = await call('GET', '/api/jobs');
   const card = listed.payload.jobs.find((job) => job._id === id);
+  const pastCard = listed.payload.jobs.find((job) => job._id === pastId);
   assert.ok(card);
   assert.equal(card.status, 'Pending');
   assert.equal(typeof card.daysSinceLastEvent, 'number');
+  assert.ok(pastCard);
+  assert.equal(pastCard.status, 'Pending');
   await call('DELETE', `/api/jobs/${id}`);
+  await call('DELETE', `/api/jobs/${pastId}`);
 });
 
 check('requires sign-in before AutoKey can read reminders', async () => {
@@ -523,6 +550,20 @@ check('tracks interviews, interviewers and a practice session', async () => {
     body: 'Strong on system design, light on metrics.',
   });
   assert.equal(interviewOf(feedback.payload).feedback[0].body, 'Strong on system design, light on metrics.');
+
+  const aiFeedback = await call('POST', `/api/jobs/${jobId}/interviews/${interviewId}/ai-feedback`, {
+    body: 'AI summary: solid systems answers, tighten metrics stories.',
+  });
+  assert.equal(
+    interviewOf(aiFeedback.payload).aiFeedback[0].body,
+    'AI summary: solid systems answers, tighten metrics stories.',
+  );
+  const aiFeedbackId = interviewOf(aiFeedback.payload).aiFeedback[0]._id;
+  const removedAi = await call(
+    'DELETE',
+    `/api/jobs/${jobId}/interviews/${interviewId}/ai-feedback/${aiFeedbackId}`,
+  );
+  assert.equal(interviewOf(removedAi.payload).aiFeedback.length, 0);
 
   const practice = await call('POST', `/api/jobs/${jobId}/interviews/${interviewId}/practice`, {
     notes: 'Rehearse the pipeline story.',

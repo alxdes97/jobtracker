@@ -9,7 +9,7 @@ export const SECOND_NOTICE_DAYS = 3;
 export const LATER_NOTICE_DAYS = 7;
 export const RECENT_EVENT_LIMIT = 3;
 const FINISHED_STATUSES = new Set(['Closed', 'Offer Accepted']);
-const CHILD_LISTS = ['events', 'conversation', 'feedback', 'attachments', 'practiceSessions'];
+const CHILD_LISTS = ['events', 'conversation', 'feedback', 'aiFeedback', 'attachments', 'practiceSessions'];
 
 function time(value) {
   if (!value) return null;

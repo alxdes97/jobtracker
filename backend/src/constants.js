@@ -3,8 +3,8 @@ export const JOB_STATUSES = [
   'Applying',
   'Applied',
   'Interviewing',
-  'Negotiating',
   'Pending',
+  'Negotiating',
   'Offer Accepted',
   'Closed',
 ];
@@ -97,15 +97,15 @@ export const GUIDANCE_CHECKLIST = {
     'Prepare questions to ask',
     'Send a thank-you note',
   ],
-  Negotiating: [
-    'Research the salary range',
-    'Decide your walk-away number',
-    'Get the offer in writing',
-  ],
   Pending: [
     'Note the last interview outcome',
     'Decide whether to follow up',
     'Watch for the next step from the company',
+  ],
+  Negotiating: [
+    'Research the salary range',
+    'Decide your walk-away number',
+    'Get the offer in writing',
   ],
   'Offer Accepted': ['Sign the offer', 'Notify other companies', 'Set a start date'],
   Closed: ['Log what you learned'],

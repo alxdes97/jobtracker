@@ -120,6 +120,7 @@ const interviewSchema = new mongoose.Schema(
     interviewers: { type: [interviewerSchema], default: [] },
     conversation: { type: [conversationEntrySchema], default: [] },
     feedback: { type: [feedbackNoteSchema], default: [] },
+    aiFeedback: { type: [feedbackNoteSchema], default: [] },
     attachments: { type: [attachmentSchema], default: [] },
     practiceSessions: { type: [practiceSessionSchema], default: [] },
   },

@@ -101,6 +101,8 @@ router.delete(
 );
 router.post('/jobs/:id/interviews/:interviewId/feedback', jobs.addFeedback);
 router.delete('/jobs/:id/interviews/:interviewId/feedback/:feedbackId', jobs.deleteFeedback);
+router.post('/jobs/:id/interviews/:interviewId/ai-feedback', jobs.addAiFeedback);
+router.delete('/jobs/:id/interviews/:interviewId/ai-feedback/:feedbackId', jobs.deleteAiFeedback);
 router.post('/jobs/:id/interviews/:interviewId/practice', jobs.addPracticeSession);
 router.post('/jobs/:id/interviews/:interviewId/events', jobs.addInterviewEvent);
 router.delete('/jobs/:id/interviews/:interviewId/events/:eventId', jobs.deleteInterviewEvent);

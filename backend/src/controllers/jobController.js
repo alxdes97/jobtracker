@@ -53,7 +53,7 @@ const EDITABLE_FIELDS = [
 
 const CLOSED_REASON_LIMIT = 2000;
 const AUTO_CLOSED_REASON = 'All meetings were removed from the calendar';
-const AUTO_PENDING_REASON = 'All meetings were removed from the calendar';
+const AUTO_PENDING_REASON = 'No upcoming interview meetings';
 
 /** The reason a job is being closed. A job cannot move to Closed without one. */
 function requireClosedReason(value) {
@@ -139,9 +139,22 @@ function applyInterviewKinds(job) {
   return changed;
 }
 
-/** An interview means the job has reached Interviewing, unless it is already further along. */
+function interviewStartMs(interview) {
+  return eventTime(interview?.startsAt) ?? eventTime(interview?.date);
+}
+
+/** True when at least one interview is scheduled after now. */
+function hasUpcomingInterview(job, now = new Date()) {
+  const nowMs = now.getTime();
+  return (job.interviews || []).some((interview) => {
+    const start = interviewStartMs(interview);
+    return start !== null && start > nowMs;
+  });
+}
+
+/** Upcoming meetings put a job in Interviewing, unless it is already further along. */
 async function advanceToInterviewing(job) {
-  if (job.archived || !BEFORE_INTERVIEWING.has(job.status) || !job.interviews?.length) return false;
+  if (job.archived || !BEFORE_INTERVIEWING.has(job.status) || !hasUpcomingInterview(job)) return false;
   const previousStatus = job.status;
   const last = await Job.findOne({ user: job.user, status: 'Interviewing', _id: { $ne: job._id } })
     .sort({ order: -1 })
@@ -157,14 +170,10 @@ async function advanceToInterviewing(job) {
   return true;
 }
 
-function scheduledOnCalendar(interview) {
-  return Boolean(interview?.date || interview?.startsAt);
-}
-
-/** A job leaves Interviewing for Pending once none of its interviews remain on the calendar. */
-async function parkIfOffCalendar(job) {
+/** Interviewing jobs with no future meetings move to Pending (between Interviewing and Negotiating). */
+async function parkIfNoUpcoming(job) {
   if (job.status !== 'Interviewing') return false;
-  if ((job.interviews || []).some(scheduledOnCalendar)) return false;
+  if (hasUpcomingInterview(job)) return false;
   const previousStatus = job.status;
   const last = await Job.findOne({ user: job.user, status: 'Pending', _id: { $ne: job._id } })
     .sort({ order: -1 })
@@ -179,6 +188,12 @@ async function parkIfOffCalendar(job) {
   await job.save();
   await renumberColumn(job.user, previousStatus);
   return true;
+}
+
+async function syncInterviewPipeline(job) {
+  if (await advanceToInterviewing(job)) return true;
+  if (await parkIfNoUpcoming(job)) return true;
+  return false;
 }
 
 /** Moves jobs that were auto-closed from the calendar into Pending. */
@@ -442,6 +457,7 @@ export const listMeetings = asyncHandler(async (req, res) => {
           })),
           conversation: [],
           feedback: [],
+          aiFeedback: [],
           attachments: [],
           practiceSessions: [],
         },
@@ -488,7 +504,7 @@ export const createMeeting = asyncHandler(async (req, res) => {
     feedback: feedback ? [{ body: feedback }] : [],
     updatedAt: new Date(),
   });
-  if (!(await advanceToInterviewing(job))) await job.save();
+  if (!(await syncInterviewPipeline(job))) await job.save();
   const interview = job.interviews[job.interviews.length - 1];
   res.status(201).json({ job: withDerived(job), interviewId: interview._id });
 });
@@ -519,22 +535,26 @@ export const listJobs = asyncHandler(async (req, res) => {
   const staleIds = jobs
     .filter((job) => {
       const interviews = job.interviews || [];
-      const needsAdvance = !job.archived && BEFORE_INTERVIEWING.has(job.status) && interviews.length > 0;
-      return needsAdvance || interviewNeedsKind(interviews);
+      const needsAdvance = !job.archived && BEFORE_INTERVIEWING.has(job.status) && hasUpcomingInterview(job);
+      const needsPark = !job.archived && job.status === 'Interviewing' && !hasUpcomingInterview(job);
+      return needsAdvance || needsPark || interviewNeedsKind(interviews);
     })
     .map((job) => job._id);
   if (staleIds.length) {
     const fullJobs = await Job.find({ _id: { $in: staleIds }, user: req.user._id });
     await Promise.all(
       fullJobs.map(async (job) => {
-        const advanced = await advanceToInterviewing(job);
-        if (applyInterviewKinds(job)) await job.save();
-        else if (!advanced) return;
+        const synced = await syncInterviewPipeline(job);
+        if (applyInterviewKinds(job)) {
+          if (!synced) await job.save();
+        } else if (!synced) return;
         const summary = jobs.find((item) => String(item._id) === String(job._id));
         if (!summary) return;
         summary.status = job.status;
         summary.order = job.order;
         summary.checklist = job.checklist;
+        summary.closedReason = job.closedReason;
+        summary.statusHistory = job.statusHistory;
         summary.interviews = (job.interviews || []).map((interview) => ({
           _id: interview._id,
           date: interview.date,
@@ -566,8 +586,8 @@ export const getJob = asyncHandler(async (req, res) => {
     'firstName lastName jobTitle email companyName linkedin',
   );
   if (!job) throw ApiError.notFound('Job not found');
-  await advanceToInterviewing(job);
-  if (applyInterviewKinds(job)) await job.save();
+  const synced = await syncInterviewPipeline(job);
+  if (applyInterviewKinds(job) && !synced) await job.save();
   res.json({ job: withDerived(job) });
 });
 
@@ -861,7 +881,7 @@ export const addInterview = asyncHandler(async (req, res) => {
   if (!job) throw ApiError.notFound('Job not found');
 
   job.interviews.push({ type: interviewKind(job.interviews.length), updatedAt: new Date() });
-  if (!(await advanceToInterviewing(job))) await job.save();
+  if (!(await syncInterviewPipeline(job))) await job.save();
   const interview = job.interviews[job.interviews.length - 1];
   res.status(201).json({ job: withDerived(job), interviewId: interview._id });
 });
@@ -913,7 +933,7 @@ export const updateInterview = asyncHandler(async (req, res) => {
   }
 
   interview.updatedAt = new Date();
-  await job.save();
+  if (!(await syncInterviewPipeline(job))) await job.save();
   res.json({ job: withDerived(job) });
 });
 
@@ -926,7 +946,7 @@ export const deleteInterview = asyncHandler(async (req, res) => {
 
   const storedNames = (interview.attachments || []).map((attachment) => attachment.storedName);
   interview.deleteOne();
-  if (!(await parkIfOffCalendar(job))) await job.save();
+  if (!(await syncInterviewPipeline(job))) await job.save();
   await Promise.all(storedNames.map((storedName) => removeStoredFile(storedName)));
   res.json({ job: withDerived(job) });
 });
@@ -1052,6 +1072,40 @@ export const deleteFeedback = asyncHandler(async (req, res) => {
 
   const note = interview.feedback.id(req.params.feedbackId);
   if (!note) throw ApiError.notFound('Feedback not found');
+
+  note.deleteOne();
+  interview.updatedAt = new Date();
+  await job.save();
+  res.json({ job: withDerived(job) });
+});
+
+export const addAiFeedback = asyncHandler(async (req, res) => {
+  const body = String(req.body.body || '').trim();
+  if (!body) throw ApiError.badRequest('AI feedback is required');
+
+  const job = await Job.findOne({ _id: req.params.id, user: req.user._id });
+  if (!job) throw ApiError.notFound('Job not found');
+
+  const interview = job.interviews.id(req.params.interviewId);
+  if (!interview) throw ApiError.notFound('Interview not found');
+
+  if (!interview.aiFeedback) interview.aiFeedback = [];
+  interview.aiFeedback.push({ body });
+  interview.updatedAt = new Date();
+  await job.save();
+  res.status(201).json({ job: withDerived(job) });
+});
+
+export const deleteAiFeedback = asyncHandler(async (req, res) => {
+  const job = await Job.findOne({ _id: req.params.id, user: req.user._id });
+  if (!job) throw ApiError.notFound('Job not found');
+
+  const interview = job.interviews.id(req.params.interviewId);
+  if (!interview) throw ApiError.notFound('Interview not found');
+
+  if (!interview.aiFeedback) interview.aiFeedback = [];
+  const note = interview.aiFeedback.id(req.params.feedbackId);
+  if (!note) throw ApiError.notFound('AI feedback not found');
 
   note.deleteOne();
   interview.updatedAt = new Date();
