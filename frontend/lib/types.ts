@@ -4,6 +4,7 @@ export const JOB_STATUSES = [
   'Applied',
   'Interviewing',
   'Negotiating',
+  'Pending',
   'Offer Accepted',
   'Closed',
 ] as const;
@@ -178,6 +179,8 @@ export interface Job {
   url: string;
   description: string;
   status: JobStatus;
+  /** Set for Pending jobs: whole days since the newest interview event (or last activity). */
+  daysSinceLastEvent?: number | null;
   order: number;
   salaryMin: number | null;
   salaryMax: number | null;

@@ -5,7 +5,7 @@
 import assert from 'node:assert/strict';
 import { createApp } from '../app.js';
 import { connectDatabase, disconnectDatabase } from '../config/db.js';
-import { interviewLastModified, staleJobs } from '../utils/staleJobs.js';
+import { eventStepLabel, interviewLastModified, jobRecentEvents, lastInterviewAt, staleJobs } from '../utils/staleJobs.js';
 
 let token = '';
 let baseUrl = '';
@@ -228,9 +228,9 @@ check('saves a meeting onto the job and the calendar', async () => {
   assert.deepEqual(meeting.profiles, []);
 });
 
-check('moves a job to Closed when its last calendar meeting is removed', async () => {
+check('moves a job to Pending when its last calendar meeting is removed', async () => {
   const created = await call('POST', '/api/jobs', {
-    title: 'Calendar Close',
+    title: 'Calendar Pending',
     companyName: 'Stride',
   });
   assert.equal(created.status, 201);
@@ -250,10 +250,18 @@ check('moves a job to Closed when its last calendar meeting is removed', async (
   const kept = await call('DELETE', `/api/jobs/${id}/interviews/${firstId}`);
   assert.equal(kept.payload.job.status, 'Interviewing');
   const lastId = second.payload.job.interviews.at(-1)._id;
-  const closed = await call('DELETE', `/api/jobs/${id}/interviews/${lastId}`);
-  assert.equal(closed.payload.job.status, 'Closed');
-  assert.ok(closed.payload.job.closedReason);
-  assert.ok(closed.payload.job.statusHistory.some((event) => event.status === 'Closed'));
+  const pending = await call('DELETE', `/api/jobs/${id}/interviews/${lastId}`);
+  assert.equal(pending.payload.job.status, 'Pending');
+  assert.equal(pending.payload.job.closedReason || '', '');
+  assert.ok(pending.payload.job.statusHistory.some((event) => event.status === 'Pending'));
+  assert.ok(pending.payload.job.checklist.some((item) => item.stage === 'Pending'));
+  assert.equal(typeof pending.payload.job.daysSinceLastEvent, 'number');
+  assert.ok(pending.payload.job.daysSinceLastEvent >= 0);
+  const listed = await call('GET', '/api/jobs');
+  const card = listed.payload.jobs.find((job) => job._id === id);
+  assert.ok(card);
+  assert.equal(card.status, 'Pending');
+  assert.equal(typeof card.daysSinceLastEvent, 'number');
   await call('DELETE', `/api/jobs/${id}`);
 });
 
@@ -409,6 +417,39 @@ check('warns about a quiet job after 1 day, then 3 days later, then every week',
   assert.equal(byId.get('secondDue').noticesSent, 1);
   assert.equal(byId.get('changed').noticesSent, 0);
   assert.equal(interviewLastModified({ date: daysAgo(3) }), new Date(daysAgo(3)).getTime());
+
+  const withEvents = staleJobs(
+    [
+      job('pendingEvents', [
+        {
+          updatedAt: daysAgo(10),
+          startsAt: daysAgo(12),
+          events: [
+            { text: 'Oldest note', createdAt: daysAgo(20) },
+            { text: '1st shown', createdAt: daysAgo(9) },
+            { text: '2nd shown', createdAt: daysAgo(8) },
+            { text: '3rd shown', createdAt: daysAgo(7) },
+          ],
+        },
+      ], 'Pending'),
+    ],
+    now,
+  );
+  assert.equal(withEvents.length, 1);
+  assert.deepEqual(
+    withEvents[0].events.map((item) => item.text),
+    ['1st shown', '2nd shown', '3rd shown'],
+  );
+  assert.deepEqual(
+    withEvents[0].events.map((item) => item.label),
+    ['1st event', '2nd event', '3rd event'],
+  );
+  assert.equal(withEvents[0].daysSinceInterview, 12);
+  assert.equal(withEvents[0].lastInterviewAt, daysAgo(12));
+  assert.equal(eventStepLabel(1), '1st event');
+  assert.equal(eventStepLabel(3), '3rd event');
+  assert.equal(jobRecentEvents({ interviews: [] }).length, 0);
+  assert.equal(lastInterviewAt({ interviews: [{ date: daysAgo(4) }] }), new Date(daysAgo(4)).getTime());
 });
 
 check('adds, edits and removes a job note', async () => {

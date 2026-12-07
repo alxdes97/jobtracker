@@ -38,13 +38,30 @@ const SORT_LABELS: Record<Exclude<ColumnSort, 'manual'>, string> = {
 /** Later pipeline steps push the title bar from white toward red. */
 const TITLE_BAR_STEPS: JobStatus[] = [...PIPELINE_STATUSES, 'Closed'];
 
-function titleBarStyle(status: JobStatus) {
+function titleBarBase(status: JobStatus) {
   const index = Math.max(0, TITLE_BAR_STEPS.indexOf(status));
   const progress = index / (TITLE_BAR_STEPS.length - 1);
   const mix = Math.round(progress * 100);
   return {
-    backgroundColor: `color-mix(in srgb, rgb(var(--bar-from)) ${100 - mix}%, rgb(220, 53, 69) ${mix}%)`,
+    fill: `color-mix(in srgb, rgb(var(--bar-from)) ${100 - mix}%, rgb(220, 53, 69) ${mix}%)`,
     color: progress >= 0.7 ? '#ffffff' : 'var(--bar-ink)',
+    progress,
+  };
+}
+
+/** Closed jobs without a close reason use the same crossed fill as blank calendar conversations. */
+function titleBarStyle(job: Pick<Job, 'status' | 'closedReason'>) {
+  const base = titleBarBase(job.status);
+  if (job.status === 'Closed' && !String(job.closedReason || '').trim()) {
+    return {
+      backgroundImage: `repeating-linear-gradient(-45deg, ${base.fill} 0 6px, rgba(0,0,0,0.16) 6px 10px)`,
+      backgroundColor: base.fill,
+      color: base.color,
+    };
+  }
+  return {
+    backgroundColor: base.fill,
+    color: base.color,
   };
 }
 
@@ -247,7 +264,7 @@ export function JobBoard({ jobs, onMove, onAdd }: JobBoardProps) {
                     <Link href={`/jobs/${job._id}`} className="block">
                       <div
                         className="border-b border-black/10 px-3 py-2"
-                        style={titleBarStyle(job.status)}
+                        style={titleBarStyle(job)}
                       >
                         <h4 className="text-sm font-medium">{job.title}</h4>
                         {jobProfileNames(job, resumes).length > 0 ? (
@@ -272,9 +289,18 @@ export function JobBoard({ jobs, onMove, onAdd }: JobBoardProps) {
                         </ul>
                       ) : null}
                     </Link>
-                    <div className="mt-2 flex items-center justify-between px-3 pb-3">
+                    <div className="mt-2 flex items-center justify-between gap-2 px-3 pb-3">
                       <StarRating value={job.excitement} />
-                      <span className="text-[11px] text-slate-400">{formatDate(job.dateSaved)}</span>
+                      <div className="text-right text-[11px] text-slate-400">
+                        {job.status === 'Pending' && job.daysSinceLastEvent != null ? (
+                          <p className="font-medium text-slate-600">
+                            {job.daysSinceLastEvent === 0
+                              ? 'Last event today'
+                              : `${job.daysSinceLastEvent} day${job.daysSinceLastEvent === 1 ? '' : 's'} since last event`}
+                          </p>
+                        ) : null}
+                        <p>{formatDate(job.dateSaved)}</p>
+                      </div>
                     </div>
                   </article>
                 ))}

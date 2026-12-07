@@ -7,6 +7,7 @@ const DAY_MS = 24 * 60 * 60 * 1000;
 export const FIRST_NOTICE_DAYS = 1;
 export const SECOND_NOTICE_DAYS = 3;
 export const LATER_NOTICE_DAYS = 7;
+export const RECENT_EVENT_LIMIT = 3;
 const FINISHED_STATUSES = new Set(['Closed', 'Offer Accepted']);
 const CHILD_LISTS = ['events', 'conversation', 'feedback', 'attachments', 'practiceSessions'];
 
@@ -14,6 +15,57 @@ function time(value) {
   if (!value) return null;
   const parsed = new Date(value).getTime();
   return Number.isNaN(parsed) ? null : parsed;
+}
+
+function ordinalSuffix(step) {
+  const number = Number.isInteger(step) && step > 0 ? step : 1;
+  const mod100 = number % 100;
+  if (mod100 < 11 || mod100 > 13) {
+    const last = number % 10;
+    if (last === 1) return 'st';
+    if (last === 2) return 'nd';
+    if (last === 3) return 'rd';
+  }
+  return 'th';
+}
+
+export function eventStepLabel(step) {
+  const number = Number.isInteger(step) && step > 0 ? step : 1;
+  return `${number}${ordinalSuffix(number)} event`;
+}
+
+/** Up to the three most recent timed interview events, labeled 1st/2nd/3rd in time order. */
+export function jobRecentEvents(job, limit = RECENT_EVENT_LIMIT) {
+  const items = [];
+  for (const interview of job.interviews || []) {
+    for (const event of interview.events || []) {
+      const at = time(event.createdAt);
+      if (at === null) continue;
+      items.push({
+        text: String(event.text || '').trim(),
+        createdAt: new Date(at).toISOString(),
+        at,
+      });
+    }
+  }
+  items.sort((a, b) => a.at - b.at);
+  const recent = items.slice(-Math.max(0, limit));
+  return recent.map((item, index) => ({
+    step: index + 1,
+    label: eventStepLabel(index + 1),
+    text: item.text,
+    createdAt: item.createdAt,
+  }));
+}
+
+/** Latest interview meeting datetime on the job, or null. */
+export function lastInterviewAt(job) {
+  let latest = null;
+  for (const interview of job.interviews || []) {
+    const at = time(interview.startsAt) ?? time(interview.date);
+    if (at !== null && (latest === null || at > latest)) latest = at;
+  }
+  return latest;
 }
 
 /**
@@ -66,6 +118,7 @@ export function staleJobs(jobs, now, notices = new Map()) {
     const sent = noticesSent(notice, activity);
     const from = sent ? time(notice.lastNotifiedAt) : activity;
     const due = nowMs - from >= nextNoticeGapDays(sent) * DAY_MS;
+    const interviewAt = lastInterviewAt(job);
     found.push({
       jobId: String(job._id),
       jobTitle: job.title || '',
@@ -73,6 +126,10 @@ export function staleJobs(jobs, now, notices = new Map()) {
       status: job.status,
       lastModifiedAt: new Date(activity).toISOString(),
       daysSince: Math.floor(quietMs / DAY_MS),
+      events: jobRecentEvents(job),
+      lastInterviewAt: interviewAt === null ? null : new Date(interviewAt).toISOString(),
+      daysSinceInterview:
+        interviewAt === null ? null : Math.max(0, Math.floor((nowMs - interviewAt) / DAY_MS)),
       noticesSent: sent,
       due,
     });

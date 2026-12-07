@@ -53,6 +53,7 @@ const EDITABLE_FIELDS = [
 
 const CLOSED_REASON_LIMIT = 2000;
 const AUTO_CLOSED_REASON = 'All meetings were removed from the calendar';
+const AUTO_PENDING_REASON = 'All meetings were removed from the calendar';
 
 /** The reason a job is being closed. A job cannot move to Closed without one. */
 function requireClosedReason(value) {
@@ -113,7 +114,7 @@ function guidanceFor(status) {
   return (GUIDANCE_CHECKLIST[status] || []).map((label) => ({ label, stage: status, done: false }));
 }
 
-const BEFORE_INTERVIEWING = new Set(['Bookmarked', 'Applying', 'Applied']);
+const BEFORE_INTERVIEWING = new Set(['Bookmarked', 'Applying', 'Applied', 'Pending']);
 
 /** The first interviews follow the usual hiring order. Later ones stay Other until the user picks a type. */
 const INTERVIEW_KINDS = ['Recruiter', 'Hiring Manager', 'Technical', 'Final'];
@@ -160,23 +161,45 @@ function scheduledOnCalendar(interview) {
   return Boolean(interview?.date || interview?.startsAt);
 }
 
-/** A job leaves Interviewing for Closed once none of its interviews remain on the calendar. */
-async function closeIfOffCalendar(job) {
+/** A job leaves Interviewing for Pending once none of its interviews remain on the calendar. */
+async function parkIfOffCalendar(job) {
   if (job.status !== 'Interviewing') return false;
   if ((job.interviews || []).some(scheduledOnCalendar)) return false;
   const previousStatus = job.status;
-  const last = await Job.findOne({ user: job.user, status: 'Closed', _id: { $ne: job._id } })
+  const last = await Job.findOne({ user: job.user, status: 'Pending', _id: { $ne: job._id } })
     .sort({ order: -1 })
     .select('order');
-  job.status = 'Closed';
+  job.status = 'Pending';
   job.order = (last?.order ?? -1) + 1;
-  job.closedReason = AUTO_CLOSED_REASON;
-  job.statusHistory.push({ status: 'Closed', changedAt: new Date(), reason: AUTO_CLOSED_REASON });
-  if (!job.checklist.some((item) => item.stage === 'Closed')) {
-    job.checklist.push(...guidanceFor('Closed'));
+  job.closedReason = '';
+  job.statusHistory.push({ status: 'Pending', changedAt: new Date(), reason: AUTO_PENDING_REASON });
+  if (!job.checklist.some((item) => item.stage === 'Pending')) {
+    job.checklist.push(...guidanceFor('Pending'));
   }
   await job.save();
   await renumberColumn(job.user, previousStatus);
+  return true;
+}
+
+/** Moves jobs that were auto-closed from the calendar into Pending. */
+async function migrateCalendarClosedToPending(userId) {
+  const jobs = await Job.find({ user: userId, status: 'Closed', closedReason: AUTO_CLOSED_REASON }).sort({ order: 1 });
+  if (!jobs.length) return false;
+  let last = await Job.findOne({ user: userId, status: 'Pending' }).sort({ order: -1 }).select('order');
+  let nextOrder = (last?.order ?? -1) + 1;
+  for (const job of jobs) {
+    job.status = 'Pending';
+    job.order = nextOrder;
+    nextOrder += 1;
+    job.closedReason = '';
+    job.statusHistory.push({ status: 'Pending', changedAt: new Date(), reason: AUTO_PENDING_REASON });
+    if (!job.checklist.some((item) => item.stage === 'Pending')) {
+      job.checklist.push(...guidanceFor('Pending'));
+    }
+    await job.save();
+  }
+  await renumberColumn(userId, 'Closed');
+  await renumberColumn(userId, 'Pending');
   return true;
 }
 
@@ -211,6 +234,37 @@ function standardHiringProcess() {
   return STANDARD_HIRING_STEPS.map((name) => ({ name, date: null, done: false }));
 }
 
+function eventTime(value) {
+  if (!value) return null;
+  const parsed = new Date(value).getTime();
+  return Number.isNaN(parsed) ? null : parsed;
+}
+
+/** Newest timed interview event, then other interview activity, then when the job became Pending. */
+function lastEventCreatedAt(job) {
+  let latest = null;
+  for (const interview of job.interviews || []) {
+    for (const event of interview.events || []) {
+      const created = eventTime(event.createdAt);
+      if (created !== null && (latest === null || created > latest)) latest = created;
+    }
+  }
+  if (latest !== null) return latest;
+  for (const interview of job.interviews || []) {
+    for (const value of [interview.updatedAt, interview.startsAt, interview.date]) {
+      const created = eventTime(value);
+      if (created !== null && (latest === null || created > latest)) latest = created;
+    }
+  }
+  if (latest !== null) return latest;
+  for (const entry of job.statusHistory || []) {
+    if (entry.status !== 'Pending') continue;
+    const created = eventTime(entry.changedAt);
+    if (created !== null && (latest === null || created > latest)) latest = created;
+  }
+  return latest ?? eventTime(job.dateSaved);
+}
+
 function withDerived(jobDoc, options = {}) {
   const job = jobDoc.toJSON ? jobDoc.toJSON() : jobDoc;
   const stageItems = (job.checklist || []).filter((item) => item.stage === job.status);
@@ -219,7 +273,7 @@ function withDerived(jobDoc, options = {}) {
     for (const attachment of interview.attachments || []) delete attachment.storedName;
   }
 
-  return {
+  const derived = {
     ...job,
     keywords: options.keywords === false ? { sections: [], total: 0 } : extractKeywords(job.description),
     guidance: {
@@ -229,6 +283,12 @@ function withDerived(jobDoc, options = {}) {
       percent: stageItems.length ? Math.round((doneCount / stageItems.length) * 100) : 0,
     },
   };
+  if (job.status === 'Pending') {
+    const lastEvent = lastEventCreatedAt(job);
+    derived.daysSinceLastEvent =
+      lastEvent === null ? null : Math.max(0, Math.floor((Date.now() - lastEvent) / (24 * 60 * 60 * 1000)));
+  }
+  return derived;
 }
 
 export function jobProfileNames(job, profileById) {
@@ -248,6 +308,7 @@ const LIST_FIELDS = [
   'location',
   'url',
   'status',
+  'closedReason',
   'order',
   'salaryMin',
   'salaryMax',
@@ -265,9 +326,12 @@ const LIST_FIELDS = [
   'interviews.date',
   'interviews.startsAt',
   'interviews.endsAt',
+  'interviews.updatedAt',
   'interviews.type',
   'interviews.format',
   'interviews.interviewers',
+  'interviews.events.createdAt',
+  'statusHistory',
 ].join(' ');
 
 function interviewNeedsKind(interviews) {
@@ -431,6 +495,7 @@ export const createMeeting = asyncHandler(async (req, res) => {
 
 export const listJobs = asyncHandler(async (req, res) => {
   const { status, search, sort = 'order', archived } = req.query;
+  await migrateCalendarClosedToPending(req.user._id);
   const filter = { user: req.user._id };
 
   if (status) filter.status = { $in: String(status).split(',') };
@@ -861,7 +926,7 @@ export const deleteInterview = asyncHandler(async (req, res) => {
 
   const storedNames = (interview.attachments || []).map((attachment) => attachment.storedName);
   interview.deleteOne();
-  if (!(await closeIfOffCalendar(job))) await job.save();
+  if (!(await parkIfOffCalendar(job))) await job.save();
   await Promise.all(storedNames.map((storedName) => removeStoredFile(storedName)));
   res.json({ job: withDerived(job) });
 });

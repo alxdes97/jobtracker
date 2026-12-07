@@ -10,6 +10,7 @@ const JOB_STATUSES = [
   ['Applied', 'Submitted'],
   ['Interviewing', 'Interviewing'],
   ['Negotiating', 'Negotiating'],
+  ['Pending', 'Pending'],
   ['Offer Accepted', 'Offer Accepted'],
   ['Closed', 'Closed'],
 ];
