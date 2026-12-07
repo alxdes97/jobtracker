@@ -259,8 +259,8 @@ check('moves a job to Pending when no upcoming meetings remain', async () => {
   assert.equal(pending.payload.job.closedReason || '', '');
   assert.ok(pending.payload.job.statusHistory.some((event) => event.status === 'Pending'));
   assert.ok(pending.payload.job.checklist.some((item) => item.stage === 'Pending'));
-  assert.equal(typeof pending.payload.job.daysSinceLastEvent, 'number');
-  assert.ok(pending.payload.job.daysSinceLastEvent >= 0);
+  // Still inside the quiet-notice window, so the Pending board hides the age label.
+  assert.equal(pending.payload.job.daysSinceLastEvent, null);
 
   const pastOnly = await call('POST', '/api/jobs', {
     title: 'Past Interviews Only',
@@ -280,14 +280,17 @@ check('moves a job to Pending when no upcoming meetings remain', async () => {
     endsAt: pastEnd.toISOString(),
   });
   assert.equal(aged.payload.job.status, 'Pending');
+  // Updating the meeting stamps updatedAt as now, so the age label stays hidden.
+  assert.equal(aged.payload.job.daysSinceLastEvent, null);
   const listed = await call('GET', '/api/jobs');
   const card = listed.payload.jobs.find((job) => job._id === id);
   const pastCard = listed.payload.jobs.find((job) => job._id === pastId);
   assert.ok(card);
   assert.equal(card.status, 'Pending');
-  assert.equal(typeof card.daysSinceLastEvent, 'number');
+  assert.equal(card.daysSinceLastEvent, null);
   assert.ok(pastCard);
   assert.equal(pastCard.status, 'Pending');
+  assert.equal(pastCard.daysSinceLastEvent, null);
   await call('DELETE', `/api/jobs/${id}`);
   await call('DELETE', `/api/jobs/${pastId}`);
 });

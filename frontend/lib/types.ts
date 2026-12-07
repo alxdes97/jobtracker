@@ -180,7 +180,7 @@ export interface Job {
   url: string;
   description: string;
   status: JobStatus;
-  /** Set for Pending jobs: whole days since the newest interview event (or last activity). */
+  /** Pending only: whole days since last event once the quiet-notice threshold is met; otherwise null. */
   daysSinceLastEvent?: number | null;
   order: number;
   salaryMin: number | null;

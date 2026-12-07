@@ -7,6 +7,7 @@ import { ApiError, asyncHandler } from '../utils/apiError.js';
 import { GUIDANCE_CHECKLIST, INTERVIEW_FORMATS, INTERVIEW_TYPES, JOB_STATUSES } from '../constants.js';
 import { extractKeywords } from '../utils/keywords.js';
 import { toCsv } from '../utils/csv.js';
+import { FIRST_NOTICE_DAYS } from '../utils/staleJobs.js';
 import {
   createUpload,
   displayName,
@@ -300,8 +301,12 @@ function withDerived(jobDoc, options = {}) {
   };
   if (job.status === 'Pending') {
     const lastEvent = lastEventCreatedAt(job);
-    derived.daysSinceLastEvent =
-      lastEvent === null ? null : Math.max(0, Math.floor((Date.now() - lastEvent) / (24 * 60 * 60 * 1000)));
+    const days =
+      lastEvent === null
+        ? null
+        : Math.max(0, Math.floor((Date.now() - lastEvent) / (24 * 60 * 60 * 1000)));
+    // Hide while still inside the quiet-notice window (first notice after 1 quiet day).
+    derived.daysSinceLastEvent = days !== null && days >= FIRST_NOTICE_DAYS ? days : null;
   }
   return derived;
 }
