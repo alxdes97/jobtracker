@@ -157,7 +157,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
           </div>
         </header>
 
-        <main className="min-h-0 flex-1 overflow-auto">{children}</main>
+        <main className="page-scroll min-h-0 flex-1 overflow-auto">{children}</main>
       </div>
     </div>
   );

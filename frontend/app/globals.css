@@ -58,6 +58,17 @@
   border-radius: 9999px;
 }
 
+/* The page itself still scrolls, but its own scrollbar is not drawn. */
+.page-scroll {
+  scrollbar-width: none;
+}
+
+.page-scroll::-webkit-scrollbar {
+  display: none;
+  height: 0;
+  width: 0;
+}
+
 :root {
   --bar-from: 255 255 255;
   --bar-ink: #0f172a;
