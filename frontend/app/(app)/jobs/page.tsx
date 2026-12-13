@@ -1,7 +1,6 @@
 'use client';
 
 import { useCallback, useEffect, useMemo, useState } from 'react';
-import { PipelineHeader } from '@/components/jobs/PipelineHeader';
 import { JobBoard } from '@/components/jobs/JobBoard';
 import { JobTable } from '@/components/jobs/JobTable';
 import { AddJobModal } from '@/components/jobs/AddJobModal';
@@ -9,7 +8,7 @@ import { ClosedReasonModal } from '@/components/jobs/ClosedReasonModal';
 import { BoardIcon, DownloadIcon, ListIcon, PlusIcon, SearchIcon } from '@/components/Icons';
 import { api, downloadExport } from '@/lib/api';
 import { jobsForProfile } from '@/lib/resumeProfile';
-import { PIPELINE_STATUSES, type Job, type JobStatus, type ResumeFile } from '@/lib/types';
+import type { Job, JobStatus, ResumeFile } from '@/lib/types';
 import { classNames } from '@/lib/format';
 
 export default function JobsPage() {
@@ -18,7 +17,6 @@ export default function JobsPage() {
   const [error, setError] = useState('');
   const [search, setSearch] = useState('');
   const [view, setView] = useState<'board' | 'list'>('board');
-  const [statusFilter, setStatusFilter] = useState<JobStatus | null>(null);
   const [modalStatus, setModalStatus] = useState<JobStatus | null>(null);
   const [closing, setClosing] = useState<{ jobId: string; order: number } | null>(null);
   const [resumes, setResumes] = useState<ResumeFile[]>([]);
@@ -50,24 +48,15 @@ export default function JobsPage() {
     [jobs, resumes, profile],
   );
 
-  const counts = useMemo(() => {
-    const result: Record<string, number> = Object.fromEntries(
-      PIPELINE_STATUSES.map((status) => [status, 0]),
-    );
-    for (const job of scopedJobs) result[job.status] = (result[job.status] ?? 0) + 1;
-    return result;
-  }, [scopedJobs]);
-
   const visibleJobs = useMemo(() => {
     const term = search.trim().toLowerCase();
     return scopedJobs.filter((job) => {
-      if (statusFilter && job.status !== statusFilter) return false;
       if (!term) return true;
       return [job.title, job.companyName, job.location]
         .filter(Boolean)
         .some((field) => field.toLowerCase().includes(term));
     });
-  }, [scopedJobs, search, statusFilter]);
+  }, [scopedJobs, search]);
 
   function clearProfile() {
     window.localStorage.removeItem('job-tracker-profile');
@@ -119,8 +108,6 @@ export default function JobsPage() {
 
   return (
     <div className="flex h-full flex-col gap-3 p-4">
-      <PipelineHeader counts={counts} activeStatus={statusFilter} onSelect={setStatusFilter} />
-
       {profile ? (
         <p className="flex items-center justify-between gap-3 rounded-md border border-slate-200 bg-white px-3 py-2 text-sm text-slate-700">
           <span>Showing jobs for {profile}</span>
@@ -175,7 +162,7 @@ export default function JobsPage() {
           <button
             type="button"
             className="btn-primary"
-            onClick={() => setModalStatus(statusFilter ?? 'Bookmarked')}
+            onClick={() => setModalStatus('Bookmarked')}
           >
             <PlusIcon />
             Add Job
