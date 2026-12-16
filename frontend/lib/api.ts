@@ -462,6 +462,66 @@ export async function downloadResume(id: string, filename: string) {
   URL.revokeObjectURL(url);
 }
 
+function filenameFrom(response: Response, fallback: string) {
+  const header = response.headers.get('content-disposition') || '';
+  const match = /filename="([^"]+)"/.exec(header);
+  return match?.[1] || fallback;
+}
+
+async function saveResponseFile(response: Response, fallback: string) {
+  if (!response.ok) {
+    const isJson = response.headers.get('content-type')?.includes('application/json');
+    const payload = isJson ? await response.json() : await response.text();
+    const message = typeof payload === 'string' ? payload : payload?.error || 'Could not download that file';
+    throw new ApiError(response.status, message);
+  }
+
+  const blob = await response.blob();
+  const url = URL.createObjectURL(blob);
+  const link = document.createElement('a');
+  link.href = url;
+  link.download = filenameFrom(response, fallback);
+  document.body.appendChild(link);
+  link.click();
+  link.remove();
+  URL.revokeObjectURL(url);
+}
+
+export function jobArchiveName(job: { companyName?: string; title?: string }) {
+  const name = `${job.companyName || 'Company'} - ${job.title || 'Job'}`
+    .replace(/[<>:"/\\|?*\u0000-\u001f]/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim()
+    .slice(0, 80);
+  return `${name || 'job'}.zip`;
+}
+
+/** One job: description plus every interview conversation. */
+export async function downloadJobArchive(jobId: string, fallbackName: string) {
+  const token = tokenStore.get();
+  const response = await fetch(`${API_URL}/jobs/${jobId}/archive`, {
+    headers: token ? { Authorization: `Bearer ${token}` } : {},
+  });
+  await saveResponseFile(response, fallbackName);
+}
+
+/** Selected interviews. A job id without an interview id includes that job's description only. */
+export async function downloadJobsArchive(
+  items: Array<{ jobId: string; interviewId?: string }>,
+  fallbackName = 'jobs.zip',
+) {
+  const token = tokenStore.get();
+  const response = await fetch(`${API_URL}/jobs/archive`, {
+    method: 'POST',
+    headers: {
+      'Content-Type': 'application/json',
+      ...(token ? { Authorization: `Bearer ${token}` } : {}),
+    },
+    body: JSON.stringify({ items }),
+  });
+  await saveResponseFile(response, fallbackName);
+}
+
 /** Streams a CSV export through the authenticated endpoint and saves it. */
 export async function downloadExport(resource: 'jobs' | 'contacts' | 'companies') {
   const token = tokenStore.get();

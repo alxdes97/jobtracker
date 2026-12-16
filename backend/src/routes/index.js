@@ -65,6 +65,8 @@ router.post('/jobs/:id/meetings', jobs.createMeeting);
 router.post('/jobs', jobs.createJob);
 router.get('/jobs/stats', jobs.jobStats);
 router.get('/jobs/export', jobs.exportJobs);
+router.post('/jobs/archive', jobs.downloadJobsArchive);
+router.get('/jobs/:id/archive', jobs.downloadJobArchive);
 router.get('/jobs/:id', jobs.getJob);
 router.patch('/jobs/:id', jobs.updateJob);
 router.delete('/jobs/:id', jobs.deleteJob);

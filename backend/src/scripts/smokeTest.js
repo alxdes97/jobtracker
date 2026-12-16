@@ -1376,6 +1376,60 @@ check('saves each extension version and flags a different copy', async () => {
   await call('DELETE', `/api/application-submitters/${created.payload.submitter._id}`);
 });
 
+check('downloads a zip of the job description and selected interview conversations', async () => {
+  const created = await call('POST', '/api/jobs', {
+    title: 'Archive Role',
+    companyName: 'Northwind',
+    description: 'Build the billing service.',
+  });
+  assert.equal(created.status, 201);
+  const id = created.payload.job._id;
+  const first = await call('POST', `/api/jobs/${id}/interviews`);
+  assert.equal(first.status, 201);
+  const noted = await call('POST', `/api/jobs/${id}/interviews/${first.payload.interviewId}/conversation`, {
+    speaker: 'Me',
+    message: 'We discussed the billing design.',
+  });
+  assert.equal(noted.status, 201);
+  const second = await call('POST', `/api/jobs/${id}/interviews`);
+  assert.equal(second.status, 201);
+
+  const response = await fetch(`${baseUrl}/api/jobs/${id}/archive`, {
+    headers: { Authorization: `Bearer ${token}` },
+  });
+  assert.equal(response.status, 200);
+  assert.match(response.headers.get('content-type') || '', /zip/);
+  assert.match(response.headers.get('content-disposition') || '', /Northwind - Archive Role\.zip/);
+  const bytes = Buffer.from(await response.arrayBuffer());
+  assert.equal(bytes.subarray(0, 2).toString(), 'PK');
+  const text = bytes.toString('utf8');
+  assert.match(text, /job-description\.txt/);
+  assert.match(text, /Build the billing service/);
+  assert.match(text, /1st Interview\.txt/);
+  assert.match(text, /2nd Interview\.txt/);
+  assert.match(text, /We discussed the billing design/);
+
+  const selected = await fetch(`${baseUrl}/api/jobs/archive`, {
+    method: 'POST',
+    headers: {
+      Authorization: `Bearer ${token}`,
+      'Content-Type': 'application/json',
+    },
+    body: JSON.stringify({
+      items: [{ jobId: id, interviewId: String(second.payload.interviewId) }],
+    }),
+  });
+  assert.equal(selected.status, 200);
+  const selectedText = Buffer.from(await selected.arrayBuffer()).toString('utf8');
+  assert.match(selectedText, /Build the billing service/);
+  assert.match(selectedText, /2nd Interview/);
+  assert.doesNotMatch(selectedText, /We discussed the billing design/);
+
+  const empty = await call('POST', '/api/jobs/archive', { items: [] });
+  assert.equal(empty.status, 400);
+  await call('DELETE', `/api/jobs/${id}`);
+});
+
 async function run() {
   await connectDatabase(':memory:');
 

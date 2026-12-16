@@ -7,6 +7,7 @@ import { ApiError, asyncHandler } from '../utils/apiError.js';
 import { GUIDANCE_CHECKLIST, INTERVIEW_FORMATS, INTERVIEW_TYPES, JOB_STATUSES } from '../constants.js';
 import { extractKeywords } from '../utils/keywords.js';
 import { toCsv } from '../utils/csv.js';
+import { archiveFilename, buildJobArchive } from '../utils/jobArchive.js';
 import {
   daysSinceLastEvent,
   isQuietEnoughForPending,
@@ -1389,6 +1390,60 @@ export const deleteJob = asyncHandler(async (req, res) => {
   await Contact.updateMany({ user: req.user._id }, { $pull: { relatedJobs: job._id } });
   await Promise.all(storedNames.map((storedName) => removeStoredFile(storedName)));
   res.status(204).end();
+});
+
+function sendArchive(res, zip, filename) {
+  res.setHeader('Content-Type', 'application/zip');
+  res.setHeader('Content-Disposition', `attachment; filename="${filename.replace(/"/g, '')}"`);
+  res.send(zip);
+}
+
+function groupArchiveItems(jobs, items) {
+  const byId = new Map(jobs.map((job) => [String(job._id), job]));
+  const groups = [];
+  const indexByJob = new Map();
+
+  for (const item of items) {
+    const job = byId.get(item.jobId);
+    if (!job) continue;
+    let index = indexByJob.get(item.jobId);
+    if (index === undefined) {
+      index = groups.length;
+      indexByJob.set(item.jobId, index);
+      groups.push({ job, interviewIds: item.all ? null : new Set() });
+    }
+    if (item.all) groups[index].interviewIds = null;
+    else if (item.interviewId && groups[index].interviewIds) groups[index].interviewIds.add(item.interviewId);
+  }
+
+  return groups;
+}
+
+export const downloadJobArchive = asyncHandler(async (req, res) => {
+  const job = await Job.findOne({ _id: req.params.id, user: req.user._id }).lean();
+  if (!job) throw ApiError.notFound('Job not found');
+  sendArchive(res, buildJobArchive([{ job, interviewIds: null }]), archiveFilename(job));
+});
+
+export const downloadJobsArchive = asyncHandler(async (req, res) => {
+  const raw = Array.isArray(req.body?.items) ? req.body.items : null;
+  if (!raw?.length) throw ApiError.badRequest('Select at least one item');
+  if (raw.length > 500) throw ApiError.badRequest('Select 500 items or fewer');
+
+  const items = [];
+  for (const item of raw) {
+    const jobId = String(item?.jobId || '').trim();
+    if (!jobId) throw ApiError.badRequest('Each item needs a job');
+    const interviewId = String(item?.interviewId || '').trim();
+    items.push({ jobId, interviewId, all: !interviewId });
+  }
+
+  const ids = [...new Set(items.map((item) => item.jobId))];
+  const jobs = await Job.find({ user: req.user._id, _id: { $in: ids } }).lean();
+  const groups = groupArchiveItems(jobs, items);
+  if (!groups.length) throw ApiError.notFound('Job not found');
+
+  sendArchive(res, buildJobArchive(groups), archiveFilename(groups.length === 1 ? groups[0].job : null));
 });
 
 export const exportJobs = asyncHandler(async (req, res) => {

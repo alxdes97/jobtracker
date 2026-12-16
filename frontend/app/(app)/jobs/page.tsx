@@ -5,6 +5,7 @@ import { JobBoard } from '@/components/jobs/JobBoard';
 import { JobTable } from '@/components/jobs/JobTable';
 import { AddJobModal } from '@/components/jobs/AddJobModal';
 import { ClosedReasonModal } from '@/components/jobs/ClosedReasonModal';
+import { DownloadJobsModal } from '@/components/jobs/DownloadJobsModal';
 import { BoardIcon, DownloadIcon, ListIcon, PlusIcon, SearchIcon } from '@/components/Icons';
 import { api, downloadExport } from '@/lib/api';
 import { jobsForProfile } from '@/lib/resumeProfile';
@@ -19,6 +20,7 @@ export default function JobsPage() {
   const [view, setView] = useState<'board' | 'list'>('board');
   const [modalStatus, setModalStatus] = useState<JobStatus | null>(null);
   const [closing, setClosing] = useState<{ jobId: string; order: number } | null>(null);
+  const [downloadOpen, setDownloadOpen] = useState(false);
   const [resumes, setResumes] = useState<ResumeFile[]>([]);
   const [profile, setProfile] = useState('');
 
@@ -154,6 +156,11 @@ export default function JobsPage() {
             </button>
           </div>
 
+          <button type="button" className="btn-secondary" onClick={() => setDownloadOpen(true)}>
+            <DownloadIcon />
+            Download
+          </button>
+
           <button type="button" className="btn-secondary" onClick={() => downloadExport('jobs')}>
             <DownloadIcon />
             Download Data
@@ -179,10 +186,17 @@ export default function JobsPage() {
       {loading ? (
         <p className="p-8 text-center text-sm text-slate-500">Loading jobs…</p>
       ) : view === 'board' ? (
-        <JobBoard jobs={visibleJobs} onMove={handleMove} onAdd={(status) => setModalStatus(status)} />
+        <JobBoard
+          jobs={visibleJobs}
+          onMove={handleMove}
+          onAdd={(status) => setModalStatus(status)}
+          onError={setError}
+        />
       ) : (
-        <JobTable jobs={visibleJobs} onDelete={handleDelete} onRate={handleRate} />
+        <JobTable jobs={visibleJobs} onDelete={handleDelete} onRate={handleRate} onError={setError} />
       )}
+
+      <DownloadJobsModal open={downloadOpen} jobs={visibleJobs} onClose={() => setDownloadOpen(false)} />
 
       <ClosedReasonModal
         open={closing !== null}

@@ -2,10 +2,10 @@
 
 import Link from 'next/link';
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { DotsIcon, PlusIcon } from '@/components/Icons';
+import { DotsIcon, DownloadIcon, PlusIcon } from '@/components/Icons';
 import { StarRating } from '@/components/StarRating';
 import { InterviewPortal } from '@/components/jobs/InterviewPortal';
-import { api } from '@/lib/api';
+import { api, downloadJobArchive, jobArchiveName } from '@/lib/api';
 import { jobProfileNames } from '@/lib/resumeProfile';
 import { PIPELINE_STATUSES, type Job, type JobStatus, type ResumeFile } from '@/lib/types';
 import { classNames, formatDate, statusLabel } from '@/lib/format';
@@ -17,6 +17,7 @@ interface JobBoardProps {
   jobs: Job[];
   onMove: (jobId: string, status: JobStatus, order: number) => void;
   onAdd: (status: JobStatus) => void;
+  onError?: (message: string) => void;
 }
 
 function ordinalInterview(index: number) {
@@ -65,8 +66,9 @@ function titleBarStyle(job: Pick<Job, 'status' | 'closedReason'>) {
   };
 }
 
-export function JobBoard({ jobs, onMove, onAdd }: JobBoardProps) {
+export function JobBoard({ jobs, onMove, onAdd, onError }: JobBoardProps) {
   const [resumes, setResumes] = useState<ResumeFile[]>([]);
+  const [downloadingId, setDownloadingId] = useState<string | null>(null);
   const [dragging, setDragging] = useState<string | null>(null);
   const [dropTarget, setDropTarget] = useState<JobStatus | null>(null);
   const [openMenu, setOpenMenu] = useState<JobStatus | null>(null);
@@ -109,6 +111,17 @@ export function JobBoard({ jobs, onMove, onAdd }: JobBoardProps) {
   }, [jobs, sorts, columns]);
 
   const visibleColumns = columns.filter((status) => !hidden.includes(status));
+
+  async function downloadJob(job: Job) {
+    setDownloadingId(job._id);
+    try {
+      await downloadJobArchive(job._id, jobArchiveName(job));
+    } catch (downloadError) {
+      onError?.(downloadError instanceof Error ? downloadError.message : 'Could not download that job');
+    } finally {
+      setDownloadingId(null);
+    }
+  }
 
   function handleDrop(status: JobStatus, index?: number) {
     if (!dragging) return;
@@ -290,7 +303,25 @@ export function JobBoard({ jobs, onMove, onAdd }: JobBoardProps) {
                       ) : null}
                     </Link>
                     <div className="mt-2 flex items-center justify-between gap-2 px-3 pb-3">
-                      <StarRating value={job.excitement} />
+                      <div className="flex items-center gap-1">
+                        <StarRating value={job.excitement} />
+                        <button
+                          type="button"
+                          className="rounded p-1 text-slate-400 hover:bg-slate-100 hover:text-slate-600 disabled:opacity-50"
+                          aria-label={`Download ${job.title}`}
+                          title="Download description and interviews"
+                          disabled={downloadingId === job._id}
+                          draggable={false}
+                          onMouseDown={(event) => event.stopPropagation()}
+                          onDragStart={(event) => {
+                            event.preventDefault();
+                            event.stopPropagation();
+                          }}
+                          onClick={() => void downloadJob(job)}
+                        >
+                          <DownloadIcon className="h-4 w-4" />
+                        </button>
+                      </div>
                       <div className="text-right text-[11px] text-slate-400">
                         {job.status === 'Pending' && job.daysSinceLastEvent != null ? (
                           <p className="font-medium text-slate-600">

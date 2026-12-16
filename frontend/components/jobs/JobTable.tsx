@@ -3,7 +3,8 @@
 import Link from 'next/link';
 import { useMemo, useState } from 'react';
 import { StarRating } from '@/components/StarRating';
-import { TrashIcon } from '@/components/Icons';
+import { DownloadIcon, TrashIcon } from '@/components/Icons';
+import { downloadJobArchive, jobArchiveName } from '@/lib/api';
 import type { Job } from '@/lib/types';
 import { classNames, formatDate, formatSalary, statusLabel } from '@/lib/format';
 
@@ -11,6 +12,7 @@ interface JobTableProps {
   jobs: Job[];
   onDelete: (ids: string[]) => void;
   onRate: (jobId: string, excitement: number) => void;
+  onError?: (message: string) => void;
 }
 
 type SortKey =
@@ -38,8 +40,9 @@ const COLUMNS: Array<{ key: SortKey; label: string; className?: string }> = [
   { key: 'excitement', label: 'Excitement' },
 ];
 
-export function JobTable({ jobs, onDelete, onRate }: JobTableProps) {
+export function JobTable({ jobs, onDelete, onRate, onError }: JobTableProps) {
   const [selected, setSelected] = useState<string[]>([]);
+  const [downloadingId, setDownloadingId] = useState<string | null>(null);
   const [sort, setSort] = useState<{ key: SortKey; direction: 1 | -1 }>({
     key: 'dateSaved',
     direction: -1,
@@ -65,6 +68,17 @@ export function JobTable({ jobs, onDelete, onRate }: JobTableProps) {
       return (left > right ? 1 : -1) * sort.direction;
     });
   }, [jobs, sort]);
+
+  async function downloadJob(job: Job) {
+    setDownloadingId(job._id);
+    try {
+      await downloadJobArchive(job._id, jobArchiveName(job));
+    } catch (downloadError) {
+      onError?.(downloadError instanceof Error ? downloadError.message : 'Could not download that job');
+    } finally {
+      setDownloadingId(null);
+    }
+  }
 
   function toggleSort(key: SortKey) {
     setSort((current) =>
@@ -128,12 +142,13 @@ export function JobTable({ jobs, onDelete, onRate }: JobTableProps) {
                   </button>
                 </th>
               ))}
+              <th className="w-10 px-2 py-2" />
             </tr>
           </thead>
           <tbody>
             {rows.length === 0 ? (
               <tr>
-                <td colSpan={COLUMNS.length + 1} className="px-4 py-10 text-center text-slate-400">
+                <td colSpan={COLUMNS.length + 2} className="px-4 py-10 text-center text-slate-400">
                   No jobs yet.
                 </td>
               </tr>
@@ -175,6 +190,18 @@ export function JobTable({ jobs, onDelete, onRate }: JobTableProps) {
                 <td className="px-4 py-2 text-slate-600">{formatDate(job.followUp) || 'Add date'}</td>
                 <td className="px-4 py-2">
                   <StarRating value={job.excitement} onChange={(value) => onRate(job._id, value)} />
+                </td>
+                <td className="px-2 py-2">
+                  <button
+                    type="button"
+                    className="rounded p-1 text-slate-400 hover:bg-slate-100 hover:text-slate-600 disabled:opacity-50"
+                    aria-label={`Download ${job.title}`}
+                    title="Download description and interviews"
+                    disabled={downloadingId === job._id}
+                    onClick={() => void downloadJob(job)}
+                  >
+                    <DownloadIcon className="h-4 w-4" />
+                  </button>
                 </td>
               </tr>
             ))}
