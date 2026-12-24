@@ -73,8 +73,13 @@ function conversationText(meeting: CalendarMeeting) {
     .join('\n\n');
 }
 
-function feedbackText(meeting: CalendarMeeting) {
-  return (meeting.interview.feedback ?? []).map((note) => note.body).join('\n\n');
+function noteText(notes: { body: string }[] | undefined) {
+  return (notes ?? []).map((note) => note.body).join('\n\n');
+}
+
+/** Calendar notes live in AI Feedback. Older meetings stored the same box in Feedback. */
+function aiFeedbackText(meeting: CalendarMeeting) {
+  return noteText(meeting.interview.aiFeedback) || noteText(meeting.interview.feedback);
 }
 
 function interviewerText(meeting: CalendarMeeting) {
@@ -1624,7 +1629,7 @@ function CreateMeetingModal({
   const [endsAt, setEndsAt] = useState('');
   const [interviewer, setInterviewer] = useState('');
   const [conversation, setConversation] = useState('');
-  const [feedback, setFeedback] = useState('');
+  const [aiFeedback, setAiFeedback] = useState('');
   const [file, setFile] = useState<File | null>(null);
   const [creatingJob, setCreatingJob] = useState(false);
   const [newTitle, setNewTitle] = useState('');
@@ -1660,7 +1665,7 @@ function CreateMeetingModal({
     setNewDescription('');
     setInterviewer('');
     setConversation('');
-    setFeedback('');
+    setAiFeedback('');
     setFile(null);
     setProfile('');
     setError('');
@@ -1730,7 +1735,7 @@ function CreateMeetingModal({
         date: localDateValue(start),
         interviewer: interviewer.trim(),
         conversation: history,
-        feedback: feedback.trim(),
+        aiFeedback: aiFeedback.trim(),
       });
       const warnings: string[] = [];
       const resume = profile ? resumes.find((item) => profileNameOf(item) === profile) : undefined;
@@ -1904,8 +1909,8 @@ function CreateMeetingModal({
           <textarea className="input mt-1 min-h-20" value={conversation} onChange={(event) => setConversation(event.target.value)} />
         </label>
         <label className="block text-sm text-slate-600">
-          Feedback
-          <textarea className="input mt-1 min-h-20" value={feedback} onChange={(event) => setFeedback(event.target.value)} />
+          AI Feedback
+          <textarea className="input mt-1 min-h-20" value={aiFeedback} onChange={(event) => setAiFeedback(event.target.value)} />
         </label>
         <label className="block text-sm text-slate-600">
           Attachment
@@ -1930,11 +1935,11 @@ function EditMeetingModal({
   const [endsAt, setEndsAt] = useState('');
   const [interviewer, setInterviewer] = useState('');
   const [conversation, setConversation] = useState('');
-  const [feedback, setFeedback] = useState('');
+  const [aiFeedback, setAiFeedback] = useState('');
   const [error, setError] = useState('');
   const [saving, setSaving] = useState(false);
   const [detailsReady, setDetailsReady] = useState(false);
-  const original = useRef({ interviewer: '', conversation: '', feedback: '' });
+  const original = useRef({ interviewer: '', conversation: '', aiFeedback: '', legacyFeedback: false });
 
   useEffect(() => {
     if (!meeting) return;
@@ -1949,7 +1954,7 @@ function EditMeetingModal({
     setEndsAt(localDateTimeValue(end));
     setInterviewer(interviewerText(meeting));
     setConversation('');
-    setFeedback('');
+    setAiFeedback('');
     setDetailsReady(false);
     setError('');
     api.getJob(meeting.jobId).then((response) => {
@@ -1958,11 +1963,12 @@ function EditMeetingModal({
       const source = full ? { ...meeting, interview: { ...meeting.interview, ...full } } : meeting;
       const people = interviewerText(source);
       const history = conversationText(source);
-      const notes = feedbackText(source);
+      const notes = aiFeedbackText(source);
+      const legacyFeedback = !noteText(source.interview.aiFeedback) && Boolean(noteText(source.interview.feedback));
       setInterviewer(people);
       setConversation(history);
-      setFeedback(notes);
-      original.current = { interviewer: people, conversation: history, feedback: notes };
+      setAiFeedback(notes);
+      original.current = { interviewer: people, conversation: history, aiFeedback: notes, legacyFeedback };
       setDetailsReady(true);
     }).catch(() => {
       if (cancelled) return;
@@ -1993,11 +1999,15 @@ function EditMeetingModal({
       endsAt: string;
       interviewer?: string;
       conversation?: string;
+      aiFeedback?: string;
       feedback?: string;
     } = { startsAt: start.toISOString(), endsAt: end.toISOString() };
     if (interviewer.trim() !== original.current.interviewer) data.interviewer = interviewer.trim();
     if (conversation.trim() !== original.current.conversation.trim()) data.conversation = conversation.trim();
-    if (feedback.trim() !== original.current.feedback.trim()) data.feedback = feedback.trim();
+    if (aiFeedback.trim() !== original.current.aiFeedback.trim() || original.current.legacyFeedback) {
+      data.aiFeedback = aiFeedback.trim();
+      if (original.current.legacyFeedback) data.feedback = '';
+    }
     setSaving(true);
     setError('');
     try {
@@ -2046,8 +2056,8 @@ function EditMeetingModal({
           <textarea className="input mt-1 max-h-80 min-h-32 resize-y overflow-y-auto whitespace-pre-wrap" value={conversation} onChange={(event) => setConversation(event.target.value)} />
         </label>
         <label className="block text-sm text-slate-600">
-          Feedback
-          <textarea className="input mt-1 max-h-80 min-h-20 resize-y overflow-y-auto whitespace-pre-wrap" value={feedback} onChange={(event) => setFeedback(event.target.value)} />
+          AI Feedback
+          <textarea className="input mt-1 max-h-80 min-h-20 resize-y overflow-y-auto whitespace-pre-wrap" value={aiFeedback} onChange={(event) => setAiFeedback(event.target.value)} />
         </label>
         {error ? <p className="text-sm text-red-600">{error}</p> : null}
       </form>
@@ -2118,10 +2128,12 @@ function MeetingDetailsModal({ meeting, onClose }: { meeting: CalendarMeeting | 
           )}
         </div>
         <div>
-          <h3 className="font-medium text-slate-800">Feedback</h3>
-          {interview.feedback.length === 0 ? <p className="text-slate-400">None</p> : (
+          <h3 className="font-medium text-slate-800">AI Feedback</h3>
+          {(interview.aiFeedback ?? []).length === 0 && interview.feedback.length === 0 ? <p className="text-slate-400">None</p> : (
             <ul className="mt-1 space-y-1">
-              {interview.feedback.map((note) => <li key={note._id}>{note.body}</li>)}
+              {((interview.aiFeedback ?? []).length > 0 ? interview.aiFeedback ?? [] : interview.feedback).map((note) => (
+                <li key={note._id}>{note.body}</li>
+              ))}
             </ul>
           )}
         </div>

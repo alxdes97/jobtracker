@@ -219,13 +219,14 @@ check('saves a meeting onto the job and the calendar', async () => {
     endsAt: endsAt.toISOString(),
     interviewer: 'Avery Chen',
     conversation: [{ speaker: 'Me', message: 'Walked through the design.' }],
-    feedback: 'Strong systems answers.',
+    aiFeedback: 'Strong systems answers.',
   });
   assert.equal(created.status, 201);
   const interview = created.payload.job.interviews.at(-1);
   assert.equal(interview.interviewers[0].name, 'Avery Chen');
   assert.equal(interview.conversation[0].message, 'Walked through the design.');
-  assert.equal(interview.feedback[0].body, 'Strong systems answers.');
+  assert.equal(interview.aiFeedback[0].body, 'Strong systems answers.');
+  assert.equal((interview.feedback ?? []).length, 0);
   assert.ok(interview.startsAt);
   assert.equal(created.payload.job.status, 'Interviewing');
   assert.ok(created.payload.job.checklist.some((item) => item.stage === 'Interviewing'));
@@ -655,12 +656,12 @@ check('tracks interviews, interviewers and a practice session', async () => {
   const rewritten = await call('PATCH', `/api/jobs/${jobId}/interviews/${interviewId}`, {
     interviewer: 'Avery Chen',
     conversation: 'Updated the whole history.',
-    feedback: 'Clearer on metrics.',
+    aiFeedback: 'Clearer on metrics.',
   });
   assert.equal(interviewOf(rewritten.payload).interviewers[0].name, 'Avery Chen');
   assert.equal(interviewOf(rewritten.payload).conversation.length, 1);
   assert.equal(interviewOf(rewritten.payload).conversation[0].message, 'Updated the whole history.');
-  assert.equal(interviewOf(rewritten.payload).feedback[0].body, 'Clearer on metrics.');
+  assert.equal(interviewOf(rewritten.payload).aiFeedback[0].body, 'Clearer on metrics.');
   const cleared = await call('PATCH', `/api/jobs/${jobId}/interviews/${interviewId}`, { conversation: '   ' });
   assert.equal(interviewOf(cleared.payload).conversation.length, 0);
 

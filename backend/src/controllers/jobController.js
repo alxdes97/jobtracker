@@ -460,7 +460,7 @@ export const createMeeting = asyncHandler(async (req, res) => {
     }))
     .filter((entry) => entry.message)
     .slice(0, 30);
-  const feedback = String(req.body.feedback || '').trim().slice(0, 4000);
+  const aiFeedback = String(req.body.aiFeedback || req.body.feedback || '').trim().slice(0, 4000);
 
   job.interviews.push({
     date: req.body.date ? parseCalendarDate(req.body.date, 'Meeting date') : startsAt,
@@ -469,7 +469,7 @@ export const createMeeting = asyncHandler(async (req, res) => {
     type: interviewKind(job.interviews.length),
     interviewers: [{ name: interviewer.slice(0, 120), title: '' }],
     conversation,
-    feedback: feedback ? [{ body: feedback }] : [],
+    aiFeedback: aiFeedback ? [{ body: aiFeedback }] : [],
     updatedAt: new Date(),
   });
   if (!(await syncInterviewPipeline(job))) await job.save();
@@ -902,6 +902,11 @@ export const updateInterview = asyncHandler(async (req, res) => {
     const body = String(req.body.feedback ?? '').trim();
     if (body.length > CONVERSATION_LIMIT) throw ApiError.badRequest('Feedback is too long');
     interview.feedback = body ? [{ body }] : [];
+  }
+  if ('aiFeedback' in req.body) {
+    const body = String(req.body.aiFeedback ?? '').trim();
+    if (body.length > CONVERSATION_LIMIT) throw ApiError.badRequest('AI feedback is too long');
+    interview.aiFeedback = body ? [{ body }] : [];
   }
 
   interview.updatedAt = new Date();

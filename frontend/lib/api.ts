@@ -84,7 +84,7 @@ export const api = {
       date: string;
       interviewer: string;
       conversation: { speaker: string; message: string }[];
-      feedback: string;
+      aiFeedback: string;
     },
   ) => request<{ job: Job; interviewId: string }>(`/jobs/${id}/meetings`, { method: 'POST', body: body(data) }),
   listJobs: (params: { search?: string; sort?: string; status?: string } = {}) => {
@@ -165,6 +165,7 @@ export const api = {
       interviewer?: string;
       conversation?: string;
       feedback?: string;
+      aiFeedback?: string;
     },
   ) =>
     request<{ job: Job }>(`/jobs/${id}/interviews/${interviewId}`, {
